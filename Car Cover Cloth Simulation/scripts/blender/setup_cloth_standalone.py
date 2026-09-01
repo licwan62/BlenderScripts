@@ -1,0 +1,1110 @@
+"""Apply a self-contained 30-frame hem-drag car-cover preset.
+
+Usage in Blender:
+1. Open the Scripting workspace and create a new Text block.
+2. Paste this entire file into the Text Editor.
+3. Select one or more 50 mm cloth mesh objects in Object Mode.
+4. Run Script, clear any old Cloth bake, then simulate frames 1 through 30.
+
+This file deliberately has no project imports and reads no JSON, so saving it
+inside a .blend file is enough to reproduce the preset.
+"""
+
+import bpy
+
+
+# ============================================================
+# EMBEDDED PRESET: Oxford_210D_ExpandedFit_30F_V10
+# Assumptions:
+# - 1 Blender Unit = 1 metre
+# - Average cloth mesh edge length is approximately 50 mm
+# - V10 intentionally retains weak guide forces for an expanded presentation
+#   state; disable the sustain settings for unconstrained Fit analysis
+# ============================================================
+
+PRESET_NAME = "Oxford_210D_ExpandedFit_30F_V10"
+MESH_EDGE_TARGET_MM = 50.0
+
+QUALITY_STEPS = 60
+TIME_SCALE = 1.5
+MASS_PER_VERTEX = 0.12
+AIR_DAMPING = 5.0
+
+TENSION_STIFFNESS = 40.0
+COMPRESSION_STIFFNESS = 40.0
+SHEAR_STIFFNESS = 40.0
+BENDING_STIFFNESS = 10.0
+BENDING_MODEL = "ANGULAR"
+
+TENSION_DAMPING = 25.0
+COMPRESSION_DAMPING = 25.0
+SHEAR_DAMPING = 25.0
+BENDING_DAMPING = 8.0
+
+ENABLE_SEWING = True
+SEWING_FORCE_START = 2.0
+MAX_SEWING_FORCE = 6.0
+SEWING_RAMP_START = 0
+SEWING_RAMP_END = 8
+
+ENABLE_OBJECT_COLLISION = True
+COLLISION_QUALITY = 8
+OBJECT_COLLISION_DISTANCE_MM = 5.0
+OBJECT_COLLISION_FRICTION = 3.0
+
+ENABLE_SELF_COLLISION = True
+SELF_COLLISION_DISTANCE_MM = 2.5
+SELF_COLLISION_FRICTION = 0.5
+
+PIN_GROUP_NAME = "PIN_ROOF"
+PIN_STIFFNESS = 0.25
+PIN_VERTEX_WEIGHT = 0.25
+ENABLE_ROOF_PIN_DURING_SIMULATION = True
+
+SHADE_SMOOTH = True
+ENABLE_DISPLAY_SUBSURF = True
+DISPLAY_SUBSURF_LEVELS = 1
+DISPLAY_SUBSURF_RENDER_LEVELS = 2
+
+# HEM_REAR-only downward drag. Wind and Force fields cannot be filtered by a
+# cloth vertex group, so the guide uses a shape-key target plus a sustained
+# soft Cloth pin. The target moves every HEM_REAR vertex by the same world-Z
+# distance, which tensions the panel without gathering the hem toward a point.
+ENABLE_REAR_DRAG = False
+REAR_DRAG_GROUP_NAME = "HEM_REAR"
+REAR_DRAG_PIN_GROUP_NAME = "CC_REAR_DRAG_PIN"
+REAR_DRAG_SHAPE_KEY_NAME = "CC_REAR_DRAG_TARGET"
+REAR_DRAG_DISTANCE_MM = 220.0
+REAR_DRAG_PIN_STIFFNESS = 1.0
+REAR_DRAG_VERTEX_WEIGHT = 0.25
+REAR_DRAG_SUSTAIN_FACTOR = 0.35
+MAX_SAFE_REAR_DRAG_DISTANCE_MM = 500.0
+
+# Names from V7/V8 are retained only so rerunning V9 can stop and hide the old
+# generated rear Wind fields rather than allowing both guides to act at once.
+LEGACY_REAR_PULL_OBJECT_PREFIX = "CC_REAR_PULL_"
+
+# V9 replaces the broad TOP Wind with the HEM_REAR-only drag below. Keeping
+# this switch and cleanup path makes rerunning the script disable old V7/V8
+# TOP Wind objects already stored in the .blend file.
+ENABLE_TOP_DOWN_GUIDE = False
+TOP_DOWN_OBJECT_PREFIX = "CC_TOP_DOWN_"
+TOP_PANEL_GROUP_NAMES = ("PANEL_TOP", "TOP")
+TOP_DOWN_HEIGHT_MM = 450.0
+TOP_DOWN_STRENGTH = 120.0
+TOP_DOWN_MIN_DISTANCE_MM = 150.0
+TOP_DOWN_MAX_DISTANCE_MM = 1300.0
+TOP_DOWN_FALLOFF_POWER = 0.5
+TOP_DOWN_RAMP_END = 1
+TOP_DOWN_HOLD_END = 3
+TOP_DOWN_RELEASE_END = 5
+
+# Staged expansion fields. Three bounded radial Force effectors are placed
+# along the cloth object's longest horizontal axis. They expand the open cover
+# without relying on closed-volume Cloth Pressure. V10 retains a weak sustain
+# force through the final frame so the open cover does not collapse after the
+# initial expansion stage.
+ENABLE_STAGED_EXPANSION = True
+REQUIRE_PIN_FOR_EXPANSION = True
+EXPANSION_CENTER_OBJECT_NAME = "COVER_AIR_CENTER"
+EXPANSION_OBJECT_PREFIX = "CC_EXPAND_"
+EXPANSION_FIELD_COUNT = 3
+EXPANSION_AXIS_SPREAD = 0.24
+EXPANSION_HEIGHT_FACTOR = 0.45
+EXPANSION_STRENGTH = 1.2
+EXPANSION_SUSTAIN_STRENGTH = 0.18
+EXPANSION_MIN_DISTANCE_MM = 250.0
+EXPANSION_MAX_DISTANCE_MM = 1200.0
+EXPANSION_FALLOFF_POWER = 1.0
+
+# Stage offsets are relative to Scene Start. Guides ramp gradually to avoid an
+# impulse explosion, then retain a weak bounded sustain level through final Fit.
+EXPANSION_RAMP_START = 0
+EXPANSION_RAMP_END = 1
+EXPANSION_HOLD_END = 3
+EXPANSION_SUSTAIN_START = 7
+
+REAR_DRAG_RAMP_START = 3
+REAR_DRAG_RAMP_END = 5
+REAR_DRAG_HOLD_END = 8
+REAR_DRAG_RELEASE_END = 11
+REAR_DRAG_SUSTAIN_END = 12
+
+# Base-mesh seam length diagnostics. Lengths are measured from connected mesh
+# edges in world space before simulation, so loose sewing connector edges do
+# not inflate either seam path.
+SEAM_LENGTH_COMPARE_PAIRS = (
+    ("SEAM_TOP_LEFT", "SEAM_LEFT_TOP"),
+)
+SEAM_LENGTH_WARN_PERCENT = 10.0
+
+
+def get_or_create_cloth_modifier(obj):
+    """Return the first Cloth modifier, creating one when necessary."""
+
+    for modifier in obj.modifiers:
+        if modifier.type == "CLOTH":
+            return modifier
+
+    bpy.context.view_layer.objects.active = obj
+    obj.select_set(True)
+    return obj.modifiers.new(name="Oxford 210D Cloth", type="CLOTH")
+
+
+def get_or_create_display_subsurf(obj):
+    """Create a post-Cloth subdivision modifier used only for presentation."""
+
+    modifier_name = "CC Display Smooth"
+    modifier = obj.modifiers.get(modifier_name)
+    if modifier is not None and modifier.type != "SUBSURF":
+        modifier = None
+    if modifier is None:
+        modifier = obj.modifiers.new(name=modifier_name, type="SUBSURF")
+
+    modifier.subdivision_type = "CATMULL_CLARK"
+    modifier.levels = DISPLAY_SUBSURF_LEVELS
+    modifier.render_levels = DISPLAY_SUBSURF_RENDER_LEVELS
+    modifier.show_viewport = True
+    modifier.show_render = True
+
+    # The display modifier must evaluate after Cloth and must never affect the
+    # physical solve. Fit analysis should inspect the mesh before this modifier.
+    current_index = obj.modifiers.find(modifier.name)
+    last_index = len(obj.modifiers) - 1
+    if current_index != last_index:
+        obj.modifiers.move(current_index, last_index)
+    return modifier
+
+
+def vertex_group_world_centroid(obj, group_name):
+    """Return a semantic vertex group's world centroid, or None when missing."""
+
+    group = obj.vertex_groups.get(group_name)
+    if group is None:
+        return None
+
+    points = []
+    for vertex in obj.data.vertices:
+        if any(item.group == group.index and item.weight > 0.001 for item in vertex.groups):
+            points.append(obj.matrix_world @ vertex.co)
+
+    if not points:
+        return None
+
+    centroid = points[0].copy()
+    for point in points[1:]:
+        centroid += point
+    centroid /= len(points)
+    return centroid
+
+
+def vertex_group_world_points(obj, group_name):
+    """Return all weighted group vertices in world space."""
+
+    group = obj.vertex_groups.get(group_name)
+    if group is None:
+        return []
+    return [
+        obj.matrix_world @ vertex.co
+        for vertex in obj.data.vertices
+        if any(
+            item.group == group.index and item.weight > 0.001
+            for item in vertex.groups
+        )
+    ]
+
+
+def create_force_field_object(name, location):
+    """Create a real Blender Force effector and restore object selection."""
+
+    selected_before = list(bpy.context.selected_objects)
+    active_before = bpy.context.view_layer.objects.active
+
+    try:
+        bpy.ops.object.select_all(action="DESELECT")
+        bpy.ops.object.effector_add(
+            type="FORCE",
+            location=location,
+        )
+        field_object = bpy.context.object
+        if field_object is None or field_object.field is None:
+            raise RuntimeError("Blender 未能创建 Force Field 对象。")
+        field_object.name = name
+        field_object["car_cover_generated_effector"] = True
+        return field_object
+    finally:
+        bpy.ops.object.select_all(action="DESELECT")
+        for selected_object in selected_before:
+            if bpy.context.view_layer.objects.get(selected_object.name) is not None:
+                selected_object.select_set(True)
+        if (
+            active_before is not None
+            and bpy.context.view_layer.objects.get(active_before.name) is not None
+        ):
+            bpy.context.view_layer.objects.active = active_before
+
+
+def get_or_create_force_field_object(name, location):
+    """Return a valid generated Force effector, replacing invalid empties."""
+
+    field_object = bpy.data.objects.get(name)
+    if field_object is not None and field_object.field is None:
+        bpy.data.objects.remove(field_object, do_unlink=True)
+        field_object = None
+    if field_object is None:
+        field_object = create_force_field_object(name, location)
+    if field_object.field is None:
+        raise RuntimeError(
+            f"{field_object.name} 不是有效的 Force Field；请删除后重新运行脚本。"
+        )
+    return field_object
+
+
+def disable_generated_field(field_object):
+    """Stop and hide one generated field without deleting user scene data."""
+
+    if field_object is None or not field_object.get(
+        "car_cover_generated_effector",
+        False,
+    ):
+        return False
+
+    field_object.animation_data_clear()
+    for property_name in (
+        "car_cover_force_schedule",
+        "car_cover_force_frames",
+        "car_cover_force_strengths",
+    ):
+        if property_name in field_object:
+            del field_object[property_name]
+    if field_object.field is not None:
+        field_object.field.strength = 0.0
+    field_object.hide_set(True)
+    return True
+
+
+def scheduled_strength(frames, strengths, frame):
+    """Evaluate a piecewise-linear force schedule without an Action."""
+
+    if not frames:
+        return 0.0
+    if frame <= frames[0]:
+        return strengths[0]
+    if frame >= frames[-1]:
+        return strengths[-1]
+
+    for index in range(1, len(frames)):
+        frame_a = frames[index - 1]
+        frame_b = frames[index]
+        if frame <= frame_b:
+            if frame_b == frame_a:
+                return strengths[index]
+            factor = (frame - frame_a) / (frame_b - frame_a)
+            return strengths[index - 1] + factor * (
+                strengths[index] - strengths[index - 1]
+            )
+    return strengths[-1]
+
+
+def car_cover_force_stage_handler(scene, depsgraph=None):
+    """Update generated force fields without Blender Action dependencies."""
+
+    for field_object in bpy.data.objects:
+        if not field_object.get("car_cover_force_schedule", False):
+            continue
+        if field_object.field is None:
+            continue
+        frames = list(field_object.get("car_cover_force_frames", ()))
+        strengths = list(field_object.get("car_cover_force_strengths", ()))
+        if len(frames) != len(strengths) or not frames:
+            continue
+        field_object.field.strength = scheduled_strength(
+            frames,
+            strengths,
+            scene.frame_current,
+        )
+
+
+def ensure_force_stage_handler():
+    """Register exactly one current-version frame handler."""
+
+    handlers = bpy.app.handlers.frame_change_pre
+    for handler in list(handlers):
+        if getattr(handler, "car_cover_force_stage_handler", False):
+            handlers.remove(handler)
+    car_cover_force_stage_handler.car_cover_force_stage_handler = True
+    handlers.append(car_cover_force_stage_handler)
+
+
+def animate_field_strength(field_object, keyed_strengths):
+    """Store a linear schedule evaluated by a frame handler, not an Action."""
+
+    # Remove V5/V6 Action data that can trigger RIGIDBODY_REBUILD dependency
+    # errors for force-field empties in Blender 5.x.
+    field_object.animation_data_clear()
+
+    ordered = sorted((float(frame), float(value)) for frame, value in keyed_strengths)
+    field_object["car_cover_force_schedule"] = True
+    field_object["car_cover_force_frames"] = [item[0] for item in ordered]
+    field_object["car_cover_force_strengths"] = [item[1] for item in ordered]
+
+    ensure_force_stage_handler()
+    car_cover_force_stage_handler(bpy.context.scene)
+
+
+def staged_frames():
+    """Return absolute stage frames derived from the scene start frame."""
+
+    start = bpy.context.scene.frame_start
+    return {
+        "start": start,
+        "top_down_ramp_end": start + TOP_DOWN_RAMP_END,
+        "top_down_hold_end": start + TOP_DOWN_HOLD_END,
+        "top_down_release_end": start + TOP_DOWN_RELEASE_END,
+        "sewing_ramp_start": start + SEWING_RAMP_START,
+        "sewing_ramp_end": start + SEWING_RAMP_END,
+        "expand_ramp_start": start + EXPANSION_RAMP_START,
+        "expand_ramp_end": start + EXPANSION_RAMP_END,
+        "expand_hold_end": start + EXPANSION_HOLD_END,
+        "expand_sustain_start": start + EXPANSION_SUSTAIN_START,
+        "drag_ramp_start": start + REAR_DRAG_RAMP_START,
+        "drag_ramp_end": start + REAR_DRAG_RAMP_END,
+        "drag_hold_end": start + REAR_DRAG_HOLD_END,
+        "drag_release_end": start + REAR_DRAG_RELEASE_END,
+        "drag_sustain_end": start + REAR_DRAG_SUSTAIN_END,
+    }
+
+
+def configure_sewing_force_driver(obj, modifier):
+    """Ramp sewing force gradually and keep it at a bounded final value."""
+
+    settings = modifier.settings
+    settings.driver_remove("sewing_force_max")
+    if not ENABLE_SEWING:
+        settings.sewing_force_max = 0.0
+        return "disabled"
+    if not (0.0 < SEWING_FORCE_START <= MAX_SEWING_FORCE):
+        raise RuntimeError(
+            "SEWING_FORCE_START 必须大于 0 且不高于 MAX_SEWING_FORCE。"
+        )
+
+    frames = staged_frames()
+    ramp_start = float(frames["sewing_ramp_start"])
+    ramp_end = float(frames["sewing_ramp_end"])
+    if ramp_end <= ramp_start:
+        settings.sewing_force_max = MAX_SEWING_FORCE
+        return f"constant {MAX_SEWING_FORCE:g}"
+
+    driver = settings.driver_add("sewing_force_max").driver
+    driver.type = "SCRIPTED"
+    driver.expression = (
+        f"{SEWING_FORCE_START:g}+"
+        f"{MAX_SEWING_FORCE - SEWING_FORCE_START:g}*"
+        f"max(0.0,min(1.0,(frame-{ramp_start:g})/"
+        f"{ramp_end - ramp_start:g}))"
+    )
+    obj["cloth_sewing_force_start"] = SEWING_FORCE_START
+    obj["cloth_sewing_force"] = MAX_SEWING_FORCE
+    return (
+        f"{SEWING_FORCE_START:g} -> {MAX_SEWING_FORCE:g} "
+        f"by frame {ramp_end:g}"
+    )
+
+
+def cloth_world_bounds(obj):
+    """Return base-mesh world bounds and spans for expansion placement."""
+
+    points = [obj.matrix_world @ vertex.co for vertex in obj.data.vertices]
+    if not points:
+        raise RuntimeError(f"{obj.name} 没有可用于定位展开力场的顶点。")
+
+    minimum = points[0].copy()
+    maximum = points[0].copy()
+    for point in points[1:]:
+        minimum.x = min(minimum.x, point.x)
+        minimum.y = min(minimum.y, point.y)
+        minimum.z = min(minimum.z, point.z)
+        maximum.x = max(maximum.x, point.x)
+        maximum.y = max(maximum.y, point.y)
+        maximum.z = max(maximum.z, point.z)
+    return minimum, maximum
+
+
+def semantic_top_group_names(obj):
+    """Return explicit groups that identify TOP without spatial guessing."""
+
+    names = []
+    for group in obj.vertex_groups:
+        name = group.name
+        is_named_panel = name in TOP_PANEL_GROUP_NAMES
+        is_legacy_top_seam = name.startswith("SEAM_TOP_")
+        parts = name.split("_")
+        sewing_id = parts[0] if parts else ""
+        is_semantic_top_seam = (
+            len(parts) >= 2
+            and sewing_id.startswith("S")
+            and sewing_id[1:].isdigit()
+            and parts[1] == "TOP"
+            and not name.endswith(("_A", "_B"))
+        )
+        if is_named_panel or is_legacy_top_seam or is_semantic_top_seam:
+            names.append(name)
+    return names
+
+
+def vertex_groups_world_centroid(obj, group_names):
+    """Return the world centroid of the union of explicit vertex groups."""
+
+    group_indices = {
+        obj.vertex_groups[name].index
+        for name in group_names
+        if obj.vertex_groups.get(name) is not None
+    }
+    points = []
+    for vertex in obj.data.vertices:
+        if any(
+            item.group in group_indices and item.weight > 0.001
+            for item in vertex.groups
+        ):
+            points.append(obj.matrix_world @ vertex.co)
+
+    if not points:
+        return None
+    centroid = points[0].copy()
+    for point in points[1:]:
+        centroid += point
+    centroid /= len(points)
+    return centroid
+
+
+def configure_top_down_guide(obj):
+    """Create a temporary downward Wind above the explicitly named TOP."""
+
+    if not ENABLE_TOP_DOWN_GUIDE:
+        old_name = str(
+            obj.get(
+                "cloth_top_down_object",
+                f"{TOP_DOWN_OBJECT_PREFIX}{obj.name}",
+            )
+        )
+        old_object = bpy.data.objects.get(old_name)
+        cleared = disable_generated_field(old_object)
+        obj["cloth_top_down_object"] = ""
+        return None, "disabled; old field cleared" if cleared else "disabled"
+
+    top_groups = semantic_top_group_names(obj)
+    top_center = vertex_groups_world_centroid(obj, top_groups)
+    if top_center is None:
+        return None, "missing PANEL_TOP / Sxxx_TOP / SEAM_TOP_* groups"
+
+    location = top_center.copy()
+    location.z += TOP_DOWN_HEIGHT_MM / 1000.0
+    field_name = f"{TOP_DOWN_OBJECT_PREFIX}{obj.name}"
+    field_object = get_or_create_force_field_object(field_name, location)
+    field_object.location = location
+    field_object.rotation_euler = (3.141592653589793, 0.0, 0.0)
+    field_object.empty_display_type = "CIRCLE"
+    field_object.empty_display_size = 0.18
+    field_object.show_in_front = True
+
+    field = field_object.field
+    field.type = "WIND"
+    field.shape = "PLANE"
+    field.apply_to_location = True
+    field.apply_to_rotation = False
+    field.falloff_type = "SPHERE"
+    field.falloff_power = TOP_DOWN_FALLOFF_POWER
+    field.use_min_distance = True
+    field.distance_min = TOP_DOWN_MIN_DISTANCE_MM / 1000.0
+    field.use_max_distance = True
+    field.distance_max = TOP_DOWN_MAX_DISTANCE_MM / 1000.0
+
+    frames = staged_frames()
+    animate_field_strength(
+        field_object,
+        [
+            (frames["start"], 0.0),
+            (frames["top_down_ramp_end"], TOP_DOWN_STRENGTH),
+            (frames["top_down_hold_end"], TOP_DOWN_STRENGTH),
+            (frames["top_down_release_end"], 0.0),
+        ],
+    )
+
+    obj["cloth_top_down_object"] = field_object.name
+    obj["cloth_top_down_groups"] = ",".join(top_groups)
+    obj["cloth_top_down_peak_strength"] = TOP_DOWN_STRENGTH
+    return field_object, f"ready from {', '.join(top_groups)}"
+
+
+def configure_expansion_fields(obj, has_pin):
+    """Create temporary bounded radial fields that unfold the open cover."""
+
+    if not ENABLE_STAGED_EXPANSION:
+        old_names = {
+            f"{EXPANSION_OBJECT_PREFIX}{index + 1}_{obj.name}"
+            for index in range(EXPANSION_FIELD_COUNT)
+        }
+        stored_names = str(obj.get("cloth_expansion_objects", ""))
+        old_names.update(name for name in stored_names.split(",") if name)
+
+        cleared = 0
+        for field_name in old_names:
+            field_object = bpy.data.objects.get(field_name)
+            if field_object is None:
+                continue
+            field_object.animation_data_clear()
+            for property_name in (
+                "car_cover_force_schedule",
+                "car_cover_force_frames",
+                "car_cover_force_strengths",
+            ):
+                if property_name in field_object:
+                    del field_object[property_name]
+            if field_object.field is not None:
+                field_object.field.strength = 0.0
+            field_object.hide_set(True)
+            cleared += 1
+
+        obj["cloth_expansion_objects"] = ""
+        return [], f"disabled; cleared {cleared} old fields"
+    if REQUIRE_PIN_FOR_EXPANSION and not has_pin:
+        return [], f"missing {PIN_GROUP_NAME}"
+
+    minimum, maximum = cloth_world_bounds(obj)
+    span_x = maximum.x - minimum.x
+    span_y = maximum.y - minimum.y
+    span_z = maximum.z - minimum.z
+
+    marker = bpy.data.objects.get(EXPANSION_CENTER_OBJECT_NAME)
+    if marker is not None:
+        center = marker.matrix_world.translation.copy()
+        placement_source = EXPANSION_CENTER_OBJECT_NAME
+    else:
+        center = minimum.copy()
+        center.x = (minimum.x + maximum.x) * 0.5
+        center.y = (minimum.y + maximum.y) * 0.5
+        center.z = minimum.z + span_z * EXPANSION_HEIGHT_FACTOR
+        placement_source = "cloth bounds"
+
+    use_x_axis = span_x >= span_y
+    length_span = span_x if use_x_axis else span_y
+    frames = staged_frames()
+    fields = []
+
+    for index in range(EXPANSION_FIELD_COUNT):
+        fraction = 0.0
+        if EXPANSION_FIELD_COUNT > 1:
+            fraction = (index / (EXPANSION_FIELD_COUNT - 1)) * 2.0 - 1.0
+
+        location = center.copy()
+        offset = fraction * length_span * EXPANSION_AXIS_SPREAD
+        if use_x_axis:
+            location.x += offset
+        else:
+            location.y += offset
+
+        field_name = f"{EXPANSION_OBJECT_PREFIX}{index + 1}_{obj.name}"
+        field_object = get_or_create_force_field_object(field_name, location)
+        field_object.hide_set(False)
+        field_object.location = location
+        field_object.empty_display_type = "SPHERE"
+        field_object.empty_display_size = 0.16
+        field_object.show_in_front = True
+
+        field = field_object.field
+        field.type = "FORCE"
+        field.shape = "POINT"
+        field.apply_to_location = True
+        field.apply_to_rotation = False
+        field.falloff_type = "SPHERE"
+        field.falloff_power = EXPANSION_FALLOFF_POWER
+        field.use_min_distance = True
+        field.distance_min = EXPANSION_MIN_DISTANCE_MM / 1000.0
+        field.use_max_distance = True
+        field.distance_max = EXPANSION_MAX_DISTANCE_MM / 1000.0
+
+        animate_field_strength(
+            field_object,
+            [
+                (frames["start"], 0.0),
+                (frames["expand_ramp_start"], 0.0),
+                (frames["expand_ramp_end"], EXPANSION_STRENGTH),
+                (frames["expand_hold_end"], EXPANSION_STRENGTH),
+                (
+                    frames["expand_sustain_start"],
+                    EXPANSION_SUSTAIN_STRENGTH,
+                ),
+            ],
+        )
+        fields.append(field_object)
+
+    obj["cloth_expansion_objects"] = ",".join(item.name for item in fields)
+    obj["cloth_expansion_peak_strength"] = EXPANSION_STRENGTH
+    obj["cloth_expansion_sustain_strength"] = EXPANSION_SUSTAIN_STRENGTH
+    return fields, f"ready from {placement_source}"
+
+
+def clear_legacy_rear_pull_fields(obj):
+    """Disable rear Wind fields generated by the V7/V8 implementation."""
+
+    names = {
+        name
+        for name in str(obj.get("cloth_rear_pull_objects", "")).split(",")
+        if name
+    }
+    names.add(f"{LEGACY_REAR_PULL_OBJECT_PREFIX}{obj.name}")
+    for candidate in bpy.data.objects:
+        if candidate.name.startswith(LEGACY_REAR_PULL_OBJECT_PREFIX) and (
+            candidate.name.endswith(f"_{obj.name}")
+            or candidate.name == f"{LEGACY_REAR_PULL_OBJECT_PREFIX}{obj.name}"
+        ):
+            names.add(candidate.name)
+
+    cleared = 0
+    for name in names:
+        if disable_generated_field(bpy.data.objects.get(name)):
+            cleared += 1
+
+    obj["cloth_rear_pull_objects"] = ""
+    obj["cloth_rear_pull_object"] = ""
+    return cleared
+
+
+def source_group_vertex_weights(obj, group_name):
+    """Return ``(vertex index, weight)`` pairs from one vertex group."""
+
+    group = obj.vertex_groups.get(group_name)
+    if group is None:
+        return []
+
+    result = []
+    for vertex in obj.data.vertices:
+        for item in vertex.groups:
+            if item.group == group.index and item.weight > 0.001:
+                result.append((vertex.index, item.weight))
+                break
+    return result
+
+
+def rebuild_rear_drag_pin_group(obj, source_weights, roof_weights):
+    """Build one weighted guide group for the rear hem and weak roof anchor."""
+
+    old_group = obj.vertex_groups.get(REAR_DRAG_PIN_GROUP_NAME)
+    if old_group is not None:
+        obj.vertex_groups.remove(old_group)
+    pin_group = obj.vertex_groups.new(name=REAR_DRAG_PIN_GROUP_NAME)
+    combined_weights = {}
+    for vertex_index, source_weight in source_weights:
+        combined_weights[vertex_index] = min(
+            1.0,
+            source_weight * REAR_DRAG_VERTEX_WEIGHT,
+        )
+    for vertex_index, source_weight in roof_weights:
+        combined_weights[vertex_index] = max(
+            combined_weights.get(vertex_index, 0.0),
+            min(1.0, source_weight * PIN_VERTEX_WEIGHT),
+        )
+    for vertex_index, weight in combined_weights.items():
+        pin_group.add([vertex_index], weight, "REPLACE")
+    return pin_group
+
+
+def get_or_rebuild_rear_drag_shape_key(obj, source_weights):
+    """Create an idempotent world-down target for the semantic rear hem."""
+
+    if obj.data.shape_keys is None:
+        obj.shape_key_add(name="Basis", from_mix=False)
+
+    key_blocks = obj.data.shape_keys.key_blocks
+    basis = key_blocks[0]
+    target = key_blocks.get(REAR_DRAG_SHAPE_KEY_NAME)
+    if target is None:
+        target = obj.shape_key_add(name=REAR_DRAG_SHAPE_KEY_NAME, from_mix=False)
+
+    for vertex_index in range(len(obj.data.vertices)):
+        target.data[vertex_index].co = basis.data[vertex_index].co
+
+    world_origin = obj.matrix_world.translation.copy()
+    world_target = world_origin.copy()
+    world_target.z -= REAR_DRAG_DISTANCE_MM / 1000.0
+    inverse_world = obj.matrix_world.inverted_safe()
+    local_offset = (inverse_world @ world_target) - (inverse_world @ world_origin)
+
+    for vertex_index, _source_weight in source_weights:
+        target.data[vertex_index].co += local_offset
+
+    target.value = 0.0
+    return target
+
+
+def disable_rear_drag(obj, modifier):
+    """Deactivate a previously generated drag while retaining reusable data."""
+
+    obj["car_cover_rear_drag_schedule"] = False
+    shape_keys = getattr(obj.data, "shape_keys", None)
+    if shape_keys is not None:
+        target_name = str(
+            obj.get("car_cover_rear_drag_shape_key", REAR_DRAG_SHAPE_KEY_NAME)
+        )
+        target = shape_keys.key_blocks.get(target_name)
+        if target is not None:
+            target.driver_remove("value")
+            target.value = 0.0
+
+    modifier.settings.driver_remove("pin_stiffness")
+    generated_pin_name = str(
+        obj.get("car_cover_rear_drag_pin_group", REAR_DRAG_PIN_GROUP_NAME)
+    )
+    if modifier.settings.vertex_group_mass == generated_pin_name:
+        modifier.settings.vertex_group_mass = ""
+        modifier.settings.pin_stiffness = 0.0
+
+
+def configure_rear_drag(obj, modifier):
+    """Pull HEM_REAR down and retain weak roof/hem guidance through frame 30."""
+
+    old_field_count = clear_legacy_rear_pull_fields(obj)
+    if not ENABLE_REAR_DRAG:
+        disable_rear_drag(obj, modifier)
+        return None, f"disabled; cleared {old_field_count} old fields"
+    if not (
+        0.0 < REAR_DRAG_DISTANCE_MM <= MAX_SAFE_REAR_DRAG_DISTANCE_MM
+    ):
+        raise RuntimeError(
+            f"REAR_DRAG_DISTANCE_MM={REAR_DRAG_DISTANCE_MM} 超出安全范围；"
+            f"30 帧预设请使用 1 到 {MAX_SAFE_REAR_DRAG_DISTANCE_MM:g} mm。"
+        )
+    if not (0.0 < REAR_DRAG_VERTEX_WEIGHT <= 1.0):
+        raise RuntimeError("REAR_DRAG_VERTEX_WEIGHT 必须在 0 到 1 之间。")
+    if not (0.0 <= REAR_DRAG_SUSTAIN_FACTOR <= 1.0):
+        raise RuntimeError("REAR_DRAG_SUSTAIN_FACTOR 必须在 0 到 1 之间。")
+    if REAR_DRAG_PIN_STIFFNESS <= 0.0:
+        raise RuntimeError("REAR_DRAG_PIN_STIFFNESS 必须大于 0。")
+
+    source_weights = source_group_vertex_weights(obj, REAR_DRAG_GROUP_NAME)
+    if not source_weights:
+        disable_rear_drag(obj, modifier)
+        return None, f"missing or empty {REAR_DRAG_GROUP_NAME}"
+
+    roof_weights = (
+        source_group_vertex_weights(obj, PIN_GROUP_NAME)
+        if ENABLE_ROOF_PIN_DURING_SIMULATION
+        else []
+    )
+    pin_group = rebuild_rear_drag_pin_group(
+        obj,
+        source_weights,
+        roof_weights,
+    )
+    target = get_or_rebuild_rear_drag_shape_key(obj, source_weights)
+    frames = staged_frames()
+    ramp_start = float(frames["drag_ramp_start"])
+    ramp_end = float(frames["drag_ramp_end"])
+    hold_end = float(frames["drag_hold_end"])
+    release_end = float(frames["drag_release_end"])
+    sustain_end = float(frames["drag_sustain_end"])
+
+    # Drivers are evaluated by Blender as animation input. Unlike writing
+    # Cloth settings from frame_change_pre, they do not invalidate the point
+    # cache when Bake reaches the first active drag frame.
+    target.driver_remove("value")
+    target_driver = target.driver_add("value").driver
+    target_driver.type = "SCRIPTED"
+    target_driver.expression = (
+        f"max(0.0,min(1.0,(frame-{ramp_start:g})/"
+        f"{ramp_end - ramp_start:g}))-"
+        f"{1.0 - REAR_DRAG_SUSTAIN_FACTOR:g}*"
+        f"max(0.0,min(1.0,(frame-{release_end:g})/"
+        f"{sustain_end - release_end:g}))"
+    )
+
+    modifier.settings.driver_remove("pin_stiffness")
+    stiffness_driver = modifier.settings.driver_add("pin_stiffness").driver
+    stiffness_driver.type = "SCRIPTED"
+    stiffness_driver.expression = (
+        f"{PIN_STIFFNESS:g}+"
+        f"{REAR_DRAG_PIN_STIFFNESS - PIN_STIFFNESS:g}*"
+        "max(0.0,min(1.0,"
+        f"(frame-{ramp_start:g})/{ramp_end - ramp_start:g},"
+        f"({release_end:g}-frame)/{release_end - hold_end:g}))"
+    )
+    modifier.settings.vertex_group_mass = pin_group.name
+
+    # Remove V9 handler schedule data if this .blend was already configured by
+    # the pre-driver implementation that stopped Cloth Bake after three frames.
+    obj["car_cover_rear_drag_schedule"] = False
+    for property_name in (
+        "car_cover_rear_drag_frames",
+        "car_cover_rear_drag_factors",
+        "car_cover_rear_drag_stiffnesses",
+    ):
+        if property_name in obj:
+            del obj[property_name]
+    obj["car_cover_rear_drag_shape_key"] = target.name
+    obj["car_cover_rear_drag_pin_group"] = pin_group.name
+    obj["car_cover_rear_drag_modifier"] = modifier.name
+    obj["car_cover_rear_drag_driver"] = True
+
+    obj["cloth_rear_drag_group"] = REAR_DRAG_GROUP_NAME
+    obj["cloth_rear_drag_distance_mm"] = REAR_DRAG_DISTANCE_MM
+    obj["cloth_rear_drag_pin_stiffness"] = REAR_DRAG_PIN_STIFFNESS
+    obj["cloth_rear_drag_vertex_count"] = len(source_weights)
+    obj["cloth_roof_guide_vertex_count"] = len(roof_weights)
+
+    # Replace any old in-memory V9 handler with the driver-safe implementation.
+    ensure_force_stage_handler()
+    car_cover_force_stage_handler(bpy.context.scene)
+    bpy.context.view_layer.update()
+    old_field_note = (
+        f", cleared {old_field_count} old winds" if old_field_count else ""
+    )
+    return target, (
+        f"ready ({len(source_weights)} {REAR_DRAG_GROUP_NAME} vertices, "
+        f"{len(roof_weights)} roof anchors, {REAR_DRAG_DISTANCE_MM:g} mm peak, "
+        f"{REAR_DRAG_DISTANCE_MM * REAR_DRAG_SUSTAIN_FACTOR:g} mm sustain"
+        f"{old_field_note})"
+    )
+
+
+def apply_preset(obj):
+    """Apply the embedded preset to one mesh object."""
+
+    modifier = get_or_create_cloth_modifier(obj)
+    settings = modifier.settings
+    collision = modifier.collision_settings
+
+    was_baked = bool(getattr(getattr(modifier, "point_cache", None), "is_baked", False))
+
+    # General simulation
+    settings.quality = QUALITY_STEPS
+    settings.time_scale = TIME_SCALE
+    settings.mass = MASS_PER_VERTEX
+    settings.air_damping = AIR_DAMPING
+
+    # Structural response: lower in-plane stiffness plus moderate bending
+    # resistance creates broader folds instead of dense accordion wrinkles.
+    settings.tension_stiffness = TENSION_STIFFNESS
+    settings.compression_stiffness = COMPRESSION_STIFFNESS
+    settings.shear_stiffness = SHEAR_STIFFNESS
+    settings.bending_stiffness = BENDING_STIFFNESS
+    settings.bending_model = BENDING_MODEL
+
+    settings.tension_damping = TENSION_DAMPING
+    settings.compression_damping = COMPRESSION_DAMPING
+    settings.shear_damping = SHEAR_DAMPING
+    settings.bending_damping = BENDING_DAMPING
+
+    # The cover has an open hem, so closed-volume Cloth Pressure can leak and
+    # propel the mesh. V7 keeps pressure disabled and uses bounded temporary
+    # radial fields for open-cover expansion instead.
+    if hasattr(settings, "use_pressure"):
+        settings.use_pressure = False
+
+    # Sewing
+    settings.use_sewing_springs = ENABLE_SEWING
+    # sewing_force_max is a force cap, not a breaking threshold. Ramping the
+    # cap prevents an initial snap while the Sewing Springs remain connected.
+    settings.sewing_force_max = MAX_SEWING_FORCE
+    sewing_status = configure_sewing_force_driver(obj, modifier)
+    obj["cloth_sewing_status"] = sewing_status
+
+    # Weak roof pin for initialization. Release it before final Fit analysis.
+    pin_group = obj.vertex_groups.get(PIN_GROUP_NAME)
+    pin_indices = []
+    if pin_group is not None:
+        pin_indices = [
+            vertex.index
+            for vertex in obj.data.vertices
+            if any(
+                item.group == pin_group.index and item.weight > 0.001
+                for item in vertex.groups
+            )
+        ]
+
+    has_pin_reference = bool(pin_indices)
+
+    if ENABLE_REAR_DRAG:
+        # configure_rear_drag builds one combined weighted group so the single
+        # Cloth Pin slot can guide both HEM_REAR and the weak roof anchor.
+        settings.vertex_group_mass = ""
+    elif not has_pin_reference or not ENABLE_ROOF_PIN_DURING_SIMULATION:
+        settings.vertex_group_mass = ""
+    else:
+        # Normalize the small roof anchor so a stale weight of 1.0 cannot turn
+        # it into a rigid support that falsifies the final cover shape.
+        pin_group.add(pin_indices, PIN_VERTEX_WEIGHT, "REPLACE")
+        settings.vertex_group_mass = PIN_GROUP_NAME
+        settings.pin_stiffness = PIN_STIFFNESS
+
+    # Cloth-to-vehicle collision
+    collision.use_collision = ENABLE_OBJECT_COLLISION
+    collision.collision_quality = COLLISION_QUALITY
+    collision.distance_min = OBJECT_COLLISION_DISTANCE_MM / 1000.0
+    collision.friction = OBJECT_COLLISION_FRICTION
+
+    # Cloth-to-cloth collision
+    collision.use_self_collision = ENABLE_SELF_COLLISION
+    collision.self_distance_min = SELF_COLLISION_DISTANCE_MM / 1000.0
+    collision.self_friction = SELF_COLLISION_FRICTION
+
+    # Ensure the Cloth solver listens to Force fields when this Blender
+    # version exposes per-field effector weights.
+    effector_weights = getattr(settings, "effector_weights", None)
+    if effector_weights is not None:
+        effector_weights.force = 1.0
+        if hasattr(effector_weights, "wind"):
+            effector_weights.wind = 1.0
+
+    # This changes only display normals, not simulation geometry or Fit data.
+    if SHADE_SMOOTH:
+        for polygon in obj.data.polygons:
+            polygon.use_smooth = True
+
+    if ENABLE_DISPLAY_SUBSURF:
+        get_or_create_display_subsurf(obj)
+
+    # Store enough metadata in the .blend file to identify the exact preset.
+    obj["cloth_preset"] = PRESET_NAME
+    obj["cloth_preset_embedded"] = True
+    obj["cloth_mesh_edge_target_mm"] = MESH_EDGE_TARGET_MM
+    obj["cloth_mass"] = MASS_PER_VERTEX
+    obj["cloth_tension"] = TENSION_STIFFNESS
+    obj["cloth_compression"] = COMPRESSION_STIFFNESS
+    obj["cloth_shear"] = SHEAR_STIFFNESS
+    obj["cloth_bending"] = BENDING_STIFFNESS
+    obj["cloth_sewing_force"] = MAX_SEWING_FORCE
+    obj["cloth_shade_smooth"] = SHADE_SMOOTH
+    obj["cloth_pin_vertex_weight"] = (
+        PIN_VERTEX_WEIGHT if ENABLE_ROOF_PIN_DURING_SIMULATION else 0.0
+    )
+
+    top_down_object, top_down_status = configure_top_down_guide(obj)
+
+    expansion_objects, expansion_status = configure_expansion_fields(
+        obj,
+        has_pin_reference,
+    )
+
+    rear_drag_target, rear_drag_status = configure_rear_drag(obj, modifier)
+
+    return (
+        was_baked,
+        has_pin_reference,
+        top_down_object,
+        top_down_status,
+        expansion_objects,
+        expansion_status,
+        rear_drag_target,
+        rear_drag_status,
+    )
+
+
+def main():
+    if bpy.context.mode != "OBJECT":
+        raise RuntimeError("请先切换到 Object Mode，再运行脚本。")
+
+    objects = [obj for obj in bpy.context.selected_objects if obj.type == "MESH"]
+    if not objects:
+        raise RuntimeError("请在 Object Mode 选择至少一个 Cloth Mesh 对象。")
+
+    baked_objects = []
+
+    print("")
+    print("=" * 64)
+    print(f"APPLY EMBEDDED PRESET: {PRESET_NAME}")
+    print("=" * 64)
+
+    for obj in objects:
+        (
+            was_baked,
+            has_pin,
+            top_down_object,
+            top_down_status,
+            expansion_objects,
+            expansion_status,
+            rear_drag_target,
+            rear_drag_status,
+        ) = apply_preset(obj)
+        if was_baked:
+            baked_objects.append(obj.name)
+
+        print(
+            f"{obj.name}: quality={QUALITY_STEPS}, mass={MASS_PER_VERTEX}, "
+            f"bend={BENDING_STIFFNESS}, "
+            f"sewing={SEWING_FORCE_START}->{MAX_SEWING_FORCE}, "
+            f"self_collision={ENABLE_SELF_COLLISION}, pin={has_pin}, "
+            f"top_down={top_down_status}, expansion={expansion_status}, "
+            f"rear_drag={rear_drag_status}"
+        )
+
+        if top_down_object is None and ENABLE_TOP_DOWN_GUIDE:
+            print(f"  [TOP Down skipped] {top_down_status}.")
+
+        if not expansion_objects and ENABLE_STAGED_EXPANSION:
+            print(
+                f"  [Expansion skipped] {expansion_status}. "
+                f"需要非空的 {PIN_GROUP_NAME}。"
+            )
+
+        if rear_drag_target is None and ENABLE_REAR_DRAG:
+            print(
+                f"  [Hem Drag skipped] {rear_drag_status}. "
+                f"需要非空的语义组 {REAR_DRAG_GROUP_NAME}。"
+            )
+
+    print("=" * 64)
+    print(f"完成：已应用到 {len(objects)} 个 Mesh 对象。")
+
+    frames = staged_frames()
+    print("")
+    print("STAGED SIMULATION GUIDES:")
+    if ENABLE_SEWING:
+        print(
+            f"  Sewing max force: {SEWING_FORCE_START:g} -> "
+            f"{MAX_SEWING_FORCE:g} by {frames['sewing_ramp_end']}"
+        )
+    if ENABLE_TOP_DOWN_GUIDE:
+        print(
+            f"  TOP down Wind: {frames['start']} -> "
+            f"{frames['top_down_ramp_end']} -> {frames['top_down_hold_end']} -> "
+            f"OFF {frames['top_down_release_end']}"
+        )
+    if ENABLE_STAGED_EXPANSION:
+        print(
+            f"  Expand: {frames['expand_ramp_start']} -> "
+            f"{frames['expand_ramp_end']} -> {frames['expand_hold_end']} -> "
+            f"SUSTAIN {EXPANSION_SUSTAIN_STRENGTH:g} from "
+            f"{frames['expand_sustain_start']}"
+        )
+    if ENABLE_REAR_DRAG:
+        print(
+            f"  HEM_REAR drag: {frames['drag_ramp_start']} -> "
+            f"{frames['drag_ramp_end']} -> {frames['drag_hold_end']} -> "
+            f"RELEASED {frames['drag_release_end']} -> "
+            f"SUSTAIN {REAR_DRAG_SUSTAIN_FACTOR:.0%} at "
+            f"{frames['drag_sustain_end']}"
+        )
+    if bpy.context.scene.frame_end < frames["drag_sustain_end"]:
+        print(
+            f"  [Warning] Scene End={bpy.context.scene.frame_end}，"
+            f"请至少设为 {frames['drag_sustain_end']}。"
+        )
+
+    if baked_objects:
+        print("")
+        print("[IMPORTANT] 以下对象存在已烘焙的 Cloth Cache：")
+        for object_name in baked_objects:
+            print(f"  - {object_name}")
+        print("请执行 Physics > Cache > Delete Bake/Free Bake，回到第 1 帧重新模拟。")
+
+    print("")
+    print(
+        "V10 保留弱展开与 Pin 引导；无约束 Fit 分析前请关闭 sustain 设置。"
+    )
+    print(
+        "显示细分仅用于观察；进行 Fit 数值分析时请关闭 CC Display Smooth。"
+    )
+
+
+if __name__ == "__main__":
+    main()

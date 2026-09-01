@@ -7,7 +7,8 @@
 | `repair_boundary.py` | Endpoint weld, small-gap bridge, boundary validation | Migrated existing implementation |
 | `generate_cloth_mesh.py` | Uniform sampling and constrained Delaunay mesh | Migrated existing implementation |
 | `generate_sewing.py` | Select seam paths and create Sewing Springs | Semantic ID pairing, A/B direction and legacy fallback integrated |
-| `setup_cloth.py` | Apply Oxford cloth settings | Migrated existing implementation |
+| `setup_cloth.py` | Apply Oxford cloth settings | Config-driven SmoothDrape V2 preset |
+| `setup_cloth_standalone.py` | Apply ExpandedFit 30F V10 with embedded constants | Lightweight cloth, ramped sewing, sustained open-cover expansion, and combined roof/hem guidance |
 | `export_three_views.py` | Real-size three-view SVG/PNG export | Auxiliary reporting tool |
 
 Planned modules from `doc/AGENT.md` that do not yet have production implementations are intentionally not represented by empty Python files. Add them with tests as the pipeline grows: `import_pattern`, `validate_pattern`, `parse_seams`, `arrange_panels`, `generate_collision_proxy`, `setup_pin`, `run_simulation`, `analyze_fit`, and `export_report`.
