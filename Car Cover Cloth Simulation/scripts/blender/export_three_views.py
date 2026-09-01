@@ -61,7 +61,9 @@ BOTTOM_MARGIN_MM = 250.0
 
 VERTICAL_GAP_MM = 400.0
 
-MIN_HORIZONTAL_GAP_MM = 500.0
+# LEFT 固定左边距、FRONT 固定右边距，横向 gap 使用两图之间的剩余空间。
+# 图片变宽时 gap 会自动缩小；只有 gap 小于 0（两图重叠）才报错。
+MIN_HORIZONTAL_GAP_MM = 0.0
 
 
 # ------------------------------------------------------------
@@ -662,7 +664,7 @@ actual_horizontal_gap = (
 )
 
 
-if actual_horizontal_gap < MIN_HORIZONTAL_GAP_MM:
+if actual_horizontal_gap < MIN_HORIZONTAL_GAP_MM - EPS:
 
     required_width = (
 

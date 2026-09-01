@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "units": {
+    "length": "mm",
+    "blender_unit": "m"
+  },
+  "cloth_mesh": {
+    "target_edge_mm": 50.0,
+    "corner_angle_deg": 20.0,
+    "boundary_clearance_factor": 0.28,
+    "planar_tolerance_mm": 2.0,
+    "cdt_epsilon": 1e-7
+  },
+  "boundary_repair": {
+    "weld_distance_mm": 2.0,
+    "bridge_gap_mm": 20.0,
+    "degenerate_edge_mm": 0.05,
+    "max_iterations": 1000
+  },
+  "sewing": {
+    "naming": "S<id>_<panel>[_A|_B]",
+    "length_difference_warning_ratio": 0.1,
+    "length_difference_reject_ratio": 0.15,
+    "preferred_initial_distance_mm": [30.0, 100.0],
+    "maximum_initial_distance_mm": 300.0,
+    "delete_existing_loose_edges": true,
+    "clean_vertex_groups": true,
+    "minimum_segment_length_mm": 20.0,
+    "allow_legacy_pairs": true,
+    "legacy_pairs": [
+      ["SEAM_TOP_LEFT", "SEAM_LEFT_TOP"],
+      ["SEAM_TOP_RIGHT", "SEAM_RIGHT_TOP"]
+    ]
+  },
+  "collision_proxy": {
+    "voxel_size_mm": 30.0,
+    "target_faces": [20000, 50000],
+    "thickness_mm": 7.0,
+    "friction": 10.0
+  },
+  "stages": [
+    {
+      "name": "sewing",
+      "gravity": false,
+      "car_collision": false,
+      "self_collision": false,
+      "pin": true
+    },
+    {
+      "name": "drop",
+      "gravity": true,
+      "car_collision": true,
+      "self_collision": false,
+      "pin": true
+    },
+    {
+      "name": "self_collision",
+      "gravity": true,
+      "car_collision": true,
+      "self_collision": true,
+      "pin": true
+    },
+    {
+      "name": "fit",
+      "gravity": true,
+      "car_collision": true,
+      "self_collision": true,
+      "pin": false
+    }
+  ]
+}
