@@ -1,106 +1,124 @@
-"""Apply a self-contained 90-frame sew-expand-fit car-cover preset.
+"""Apply a self-contained 120-frame sew-expand-fit car-cover preset.
 
 Usage in Blender:
 1. Open the Scripting workspace and create a new Text block.
 2. Paste this entire file into the Text Editor.
 3. Select one or more 50 mm cloth mesh objects in Object Mode.
-4. Run Script, clear any old Cloth bake, then simulate frames 1 through 90.
+4. Run Script, clear any old Cloth bake, then simulate frames 1 through 120.
 
 This file deliberately has no project imports and reads no JSON, so saving it
 inside a .blend file is enough to reproduce the preset.
 """
 
 import bpy
+from mathutils import Vector
 
 
 # ============================================================
-# EMBEDDED PRESET: Blender_Denim_SewExpand_90F_V13
+# EMBEDDED PRESET: Blender_Denim_GravityFit_120F_V20
 # Assumptions:
 # - 1 Blender Unit = 1 metre
 # - Average cloth mesh edge length is approximately 50 mm
-# - HEM drag becomes a weak downward/outward positional hold for final Fit;
-#   radial expansion is fully released by frame 90
+# - No generated expansion/HEM force fields; gravity supplies the only fitting
+#   direction so the cloth cannot converge on fixed world-space guide points
 # ============================================================
 
-PRESET_NAME = "Blender_Denim_SewExpand_90F_V13"
+PRESET_NAME = "Blender_Denim_GravityFit_120F_V20"
 MATERIAL_PRESET_NAME = "Blender Default Denim"
 MESH_EDGE_TARGET_MM = 50.0
-SIMULATION_END_OFFSET = 89
+SIMULATION_END_OFFSET = 119
 
-QUALITY_STEPS = 12
-TIME_SCALE = 1.5
+QUALITY_STEPS = 16
+TIME_SCALE = 1.0
 MASS_PER_VERTEX = 1.0
-AIR_DAMPING = 1.0
+AIR_DAMPING = 3.0
 
 TENSION_STIFFNESS = 40.0
 COMPRESSION_STIFFNESS = 40.0
 SHEAR_STIFFNESS = 40.0
-BENDING_STIFFNESS = 10.0
+BENDING_STIFFNESS = 18.0
 BENDING_MODEL = "ANGULAR"
 
 TENSION_DAMPING = 25.0
 COMPRESSION_DAMPING = 25.0
 SHEAR_DAMPING = 25.0
-BENDING_DAMPING = 0.5
+BENDING_DAMPING = 3.0
 
 ENABLE_SEWING = True
 SEWING_FORCE_START = 2.0
 MAX_SEWING_FORCE = 20.0
+SEWING_FORCE_SUSTAIN = 2.0
 SEWING_RAMP_START = 0
-SEWING_RAMP_END = 24
-SEWING_GRAVITY_FACTOR = 0.0
-GRAVITY_RAMP_START = 20
-GRAVITY_RAMP_END = 30
+SEWING_RAMP_END = 29
+SEWING_RELEASE_START = 29
+SEWING_RELEASE_END = 49
+SEWING_GRAVITY_FACTOR = 0.35
+GRAVITY_RAMP_START = 0
+GRAVITY_RAMP_END = 29
 
 ENABLE_OBJECT_COLLISION = True
-COLLISION_QUALITY = 12
+COLLISION_QUALITY = 16
 OBJECT_COLLISION_DISTANCE_MM = 10.0
-OBJECT_COLLISION_FRICTION = 1.5
+OBJECT_COLLISION_FRICTION = 0.5
 
 ENABLE_SELF_COLLISION = True
 SELF_COLLISION_DISTANCE_MM = 2.5
-SELF_COLLISION_FRICTION = 0.5
+SELF_COLLISION_FRICTION = 0.2
 
 PIN_GROUP_NAME = "PIN_ROOF"
 PIN_STIFFNESS = 0.25
 PIN_VERTEX_WEIGHT = 0.25
-ENABLE_ROOF_PIN_DURING_SIMULATION = True
+ENABLE_ROOF_PIN_DURING_SIMULATION = False
 
 SHADE_SMOOTH = True
 ENABLE_DISPLAY_SUBSURF = True
 DISPLAY_SUBSURF_LEVELS = 1
 DISPLAY_SUBSURF_RENDER_LEVELS = 2
 
-# HEM_REAR-only downward drag. Wind and Force fields cannot be filtered by a
-# cloth vertex group, so the guide uses a shape-key target plus a staged
-# soft Cloth pin. The target moves every HEM_REAR vertex away from the cover
-# center and down, so its active target does not point into collision recesses.
-ENABLE_REAR_DRAG = True
+# Front/rear temporary fitting guide. A Cloth Pin always constrains XYZ and
+# therefore drags an already-simulated hem back toward its frame-1 X/Y position.
+# Generated HEM fields are disabled in V20. The semantic groups remain in the
+# file for diagnostics, but gravity is the only continuous downward influence.
+ENABLE_REAR_DRAG = False
+FRONT_DRAG_GROUP_NAME = "HEM_FRONT"
 REAR_DRAG_GROUP_NAME = "HEM_REAR"
+HEM_DRAG_GROUP_NAMES = (FRONT_DRAG_GROUP_NAME, REAR_DRAG_GROUP_NAME)
+# V16 generated names are retained only so rerunning V20 can deactivate the old
+# shape-key/XYZ-Pin implementation without leaving hidden forces in the file.
 REAR_DRAG_PIN_GROUP_NAME = "CC_REAR_DRAG_PIN"
 REAR_DRAG_WEIGHT_GROUP_NAME = "CC_REAR_DRAG_WEIGHT"
 REAR_DRAG_MIX_MODIFIER_NAME = "CC Rear Drag Weight"
 REAR_DRAG_SHAPE_KEY_NAME = "CC_REAR_DRAG_TARGET"
 REAR_DRAG_DISTANCE_MM = 450.0
-REAR_DRAG_OUTWARD_MM = 150.0
+REAR_DRAG_OUTWARD_MM = 0.0
+REAR_DRAG_LEVEL_TO_LOWEST = True
 REAR_DRAG_PIN_STIFFNESS = 1.0
 REAR_DRAG_VERTEX_WEIGHT = 1.0
-# Keep the HEM target below/outside its Basis position after the active pull.
-# Returning this to 0 makes the residual Cloth pin pull the hem upward again.
 REAR_DRAG_SUSTAIN_FACTOR = 1.0
-# Blender internally evaluates Cloth goal weight as vertex_weight ** 4. A
-# seemingly strong 0.75 group weight is therefore only about 0.316 in the
-# solver. Keep the selected HEM at weight 1.0 once the target is fully active.
-REAR_DRAG_SUSTAIN_PIN_FACTOR = 1.0
+REAR_DRAG_SUSTAIN_PIN_FACTOR = 0.0
 REAR_DRAG_RELEASE_VERTEX_WEIGHT = 0.005
 MAX_SAFE_REAR_DRAG_DISTANCE_MM = 500.0
 MAX_SAFE_REAR_DRAG_OUTWARD_MM = 300.0
+
+HEM_DOWN_OBJECT_PREFIX = "CC_HEM_DOWN_"
+HEM_DOWN_FIELD_COUNT_PER_GROUP = 3
+HEM_DOWN_STRENGTH = 160.0
+HEM_DOWN_EARLY_STRENGTH = 45.0
+HEM_DOWN_SUSTAIN_STRENGTH = 25.0
+HEM_DOWN_HEIGHT_MM = 200.0
+HEM_DOWN_MIN_DISTANCE_MM = 350.0
+HEM_DOWN_MAX_DISTANCE_MM = 900.0
+HEM_DOWN_FALLOFF_POWER = 0.5
+# 0.08 horizontal for every 1.0 downward: about 99.7% of the normalized
+# direction remains vertical, while the small front/rear component aids slide.
+HEM_SLIDE_HORIZONTAL_FACTOR = 0.08
 
 # Names from V7/V8 are retained only so rerunning V9 can stop and hide the old
 # generated rear Wind fields rather than allowing both guides to act at once.
 LEGACY_REAR_PULL_OBJECT_PREFIX = "CC_REAR_PULL_"
 
-# V13 keeps the broad TOP Wind disabled. This cleanup path makes rerunning the
+# V20 keeps every generated directional guide disabled. Cleanup paths make
+# rerunning the script deactivate fields already stored in the .blend file.
 # script disable old V7/V8
 # TOP Wind objects already stored in the .blend file.
 ENABLE_TOP_DOWN_GUIDE = False
@@ -115,42 +133,39 @@ TOP_DOWN_RAMP_END = 1
 TOP_DOWN_HOLD_END = 3
 TOP_DOWN_RELEASE_END = 5
 
-# Staged expansion fields. Five bounded radial Force effectors are placed
-# along the cloth object's longest horizontal axis. They expand the open cover
-# without relying on closed-volume Cloth Pressure. V13 retains a bounded
-# sustain force until final release so the open cover does not collapse after
-# the initial expansion stage.
-ENABLE_STAGED_EXPANSION = True
+# Legacy staged expansion parameters are retained for deterministic cleanup and
+# easy comparison, but V20 keeps this entire guide disabled.
+ENABLE_STAGED_EXPANSION = False
 REQUIRE_PIN_FOR_EXPANSION = True
 EXPANSION_CENTER_OBJECT_NAME = "COVER_AIR_CENTER"
 EXPANSION_OBJECT_PREFIX = "CC_EXPAND_"
 EXPANSION_FIELD_COUNT = 5
 EXPANSION_AXIS_SPREAD = 0.42
-EXPANSION_HEIGHT_FACTOR = 0.45
-# Denim has 8.33 times the old 0.12 vertex mass. Scale the force accordingly,
-# then add a modest margin so the heavier material opens under broad tension.
-# A longer ramp avoids converting the stronger force into high-frequency folds.
-EXPANSION_STRENGTH = 8.0
-EXPANSION_SUSTAIN_STRENGTH = 1.0
+EXPANSION_FORCE_ABOVE_TOP_MM = 300.0
+# Five fields overlap, so a high per-field peak can overpower sewing springs and
+# reopen seams. Use a gentler peak and turn every field off before HEM fitting.
+EXPANSION_STRENGTH = 1.5
+EXPANSION_SUSTAIN_STRENGTH = 0.6
 EXPANSION_MIN_DISTANCE_MM = 250.0
 EXPANSION_MAX_DISTANCE_MM = 1600.0
 EXPANSION_FALLOFF_POWER = 1.0
 
-# Stage offsets are relative to Scene Start. Sewing receives a 25-frame head
-# start so radial expansion does not pull matched seam edges apart. With the
-# usual frame_start=1, expansion begins at frame 26 and final Fit ends at 90.
-EXPANSION_RAMP_START = 25
+# Stage offsets are relative to Scene Start. HEM has a weak downward force from
+# the first frame, then ramps to full strength after sewing is established.
+EXPANSION_RAMP_START = 29
 EXPANSION_RAMP_END = 39
-EXPANSION_HOLD_END = 54
-EXPANSION_SUSTAIN_START = 69
-EXPANSION_RELEASE_START = 74
-EXPANSION_RELEASE_END = 89
+EXPANSION_HOLD_END = 44
+EXPANSION_SUSTAIN_START = 46
+EXPANSION_RELEASE_START = 46
+EXPANSION_RELEASE_END = 49
 
-REAR_DRAG_RAMP_START = 44
-REAR_DRAG_RAMP_END = 54
-REAR_DRAG_HOLD_END = 74
-REAR_DRAG_RELEASE_END = 81
-REAR_DRAG_SUSTAIN_END = 89
+# With frame_start=1, HEM holds a weak down force through frame 30, reaches full
+# strength at frame 50, then returns to a small downward sustain from 100-120.
+REAR_DRAG_RAMP_START = 29
+REAR_DRAG_RAMP_END = 49
+REAR_DRAG_HOLD_END = 79
+REAR_DRAG_RELEASE_END = 99
+REAR_DRAG_SUSTAIN_END = 119
 
 # Print one compact line per evaluated frame so the active guide forces can be
 # checked in Blender's System Console while playing or baking the simulation.
@@ -274,13 +289,34 @@ def vertex_group_connected_length(obj, group_name):
 def report_sewing_preflight(obj):
     """Print connector count and paired seam-length differences."""
 
-    loose_count = sum(
-        1 for edge in obj.data.edges if getattr(edge, "is_loose", False)
-    )
+    loose_edges = [
+        edge for edge in obj.data.edges if getattr(edge, "is_loose", False)
+    ]
+    loose_count = len(loose_edges)
     obj["cloth_loose_sewing_edge_count"] = loose_count
     print(f"  [CC SEAM] loose sewing edges={loose_count}")
     if ENABLE_SEWING and loose_count == 0:
         print("  [CC SEAM WARNING] 没有 loose edges；Sewing Springs 不会产生拉力。")
+
+    connector_degree = {}
+    for edge in loose_edges:
+        for vertex_index in edge.vertices:
+            connector_degree[vertex_index] = connector_degree.get(vertex_index, 0) + 1
+    hub_vertices = sorted(
+        (vertex_index, degree)
+        for vertex_index, degree in connector_degree.items()
+        if degree > 2
+    )
+    obj["cloth_sewing_hub_vertex_count"] = len(hub_vertices)
+    if hub_vertices:
+        preview = ", ".join(
+            f"v{vertex_index}:degree{degree}"
+            for vertex_index, degree in hub_vertices[:8]
+        )
+        print(
+            f"  [CC SEAM BLACK-HOLE WARNING] {len(hub_vertices)} 个顶点连接超过 2 条 "
+            f"loose sewing edges ({preview})；这些连接会持续把布料聚到同一点。"
+        )
 
     for name_a, name_b in SEAM_LENGTH_COMPARE_PAIRS:
         length_a = vertex_group_connected_length(obj, name_a)
@@ -427,8 +463,18 @@ def log_force_stage(scene):
 
     frames = staged_frames()
     sewing = scheduled_strength(
-        [frames["sewing_ramp_start"], frames["sewing_ramp_end"]],
-        [SEWING_FORCE_START, MAX_SEWING_FORCE],
+        [
+            frames["sewing_ramp_start"],
+            frames["sewing_ramp_end"],
+            frames["sewing_release_start"],
+            frames["sewing_release_end"],
+        ],
+        [
+            SEWING_FORCE_START,
+            MAX_SEWING_FORCE,
+            MAX_SEWING_FORCE,
+            SEWING_FORCE_SUSTAIN,
+        ],
         frame,
     ) if ENABLE_SEWING else 0.0
     gravity = scheduled_strength(
@@ -457,72 +503,59 @@ def log_force_stage(scene):
     ) if ENABLE_STAGED_EXPANSION else 0.0
 
     if not ENABLE_REAR_DRAG:
+        phase = (
+            "SEW_GRAVITY"
+            if frame <= frames["sewing_release_end"]
+            else "GRAVITY_SETTLE"
+        )
         print(
-            f"[CC FORCE] F{scene.frame_current:03d} phase=FIT "
+            f"[CC FORCE] F{scene.frame_current:03d} phase={phase} "
             f"sew={sewing:.2f} gravity={gravity:.2f} "
-            f"expand={expansion:.2f} hem=OFF"
+            f"expand=OFF hem=GRAVITY_ONLY generatedFields=OFF "
+            f"effectorForce=0 effectorWind=0"
         )
         return
 
-    hem_target = scheduled_strength(
+    hem_wind = scheduled_strength(
         [
-            frames["drag_ramp_start"],
-            frames["drag_ramp_end"],
-            frames["drag_release_end"],
-            frames["drag_sustain_end"],
-        ],
-        [0.0, 1.0, 1.0, REAR_DRAG_SUSTAIN_FACTOR],
-        frame,
-    )
-    hem_activity = scheduled_strength(
-        [
+            frames["start"],
             frames["drag_ramp_start"],
             frames["drag_ramp_end"],
             frames["drag_hold_end"],
             frames["drag_release_end"],
+            frames["drag_sustain_end"],
         ],
-        [0.0, 1.0, 1.0, REAR_DRAG_SUSTAIN_PIN_FACTOR],
+        [
+            HEM_DOWN_EARLY_STRENGTH,
+            HEM_DOWN_EARLY_STRENGTH,
+            HEM_DOWN_STRENGTH,
+            HEM_DOWN_STRENGTH,
+            HEM_DOWN_SUSTAIN_STRENGTH,
+            HEM_DOWN_SUSTAIN_STRENGTH,
+        ],
         frame,
     )
-    # Cloth raises vertex-group goal weights to the fourth power internally.
-    # Fourth-root compensation makes the effective goal follow the linear
-    # stage activity instead of remaining almost zero for most of the ramp.
-    hem_mix = hem_activity ** 0.25 if hem_activity > 0.0 else 0.0
-    pin_stiffness = PIN_STIFFNESS + (
-        REAR_DRAG_PIN_STIFFNESS - PIN_STIFFNESS
-    ) * hem_activity
-    hem_weight_scale = min(
-        1.0,
-        REAR_DRAG_RELEASE_VERTEX_WEIGHT
-        + REAR_DRAG_VERTEX_WEIGHT * hem_mix,
-    )
-    hem_goal_effective = hem_weight_scale ** 4
 
     if frame <= frames["sewing_ramp_end"]:
-        phase = "SEW"
-    elif frame < frames["drag_ramp_start"]:
-        phase = "EXPAND"
+        phase = "SEW_HEM_DOWN"
+    elif frame <= frames["expand_release_end"]:
+        phase = "EXPAND_HEM_DOWN"
     elif frame <= frames["drag_ramp_end"]:
         phase = "HEM_RAMP"
-    elif REAR_DRAG_SUSTAIN_PIN_FACTOR >= 0.999:
-        phase = "HEM_LOCK"
     elif frame <= frames["drag_hold_end"]:
         phase = "HEM_HOLD"
     elif frame <= frames["drag_release_end"]:
-        phase = "HEM_SOFTEN"
-    elif frame <= frames["drag_sustain_end"]:
-        phase = "FINALIZE"
+        phase = "HEM_RELEASE"
     else:
-        phase = "FIT_HOLD"
+        phase = "HEM_SUSTAIN"
 
     print(
         f"[CC FORCE] F{scene.frame_current:03d} phase={phase} "
         f"sew={sewing:.2f} gravity={gravity:.2f} expand={expansion:.2f} "
-        f"hemTarget={hem_target:.2f} hemMix={hem_mix:.2f} "
-        f"hemWmax={hem_weight_scale:.3f} goalEff={hem_goal_effective:.3f} "
-        f"pinK={pin_stiffness:.2f} "
-        f"hemMove={REAR_DRAG_OUTWARD_MM:g}out/"
-        f"{REAR_DRAG_DISTANCE_MM:g}down-mm"
+        f"hemWindEach={hem_wind:.1f}/{HEM_DOWN_STRENGTH:g} "
+        f"hemFields={HEM_DOWN_FIELD_COUNT_PER_GROUP * len(HEM_DRAG_GROUP_NAMES)} "
+        f"hemVector=Z-1.00+slide{HEM_SLIDE_HORIZONTAL_FACTOR:.2f} "
+        f"hemXYZPin=OFF"
     )
 
 
@@ -564,6 +597,8 @@ def staged_frames():
         "top_down_release_end": start + TOP_DOWN_RELEASE_END,
         "sewing_ramp_start": start + SEWING_RAMP_START,
         "sewing_ramp_end": start + SEWING_RAMP_END,
+        "sewing_release_start": start + SEWING_RELEASE_START,
+        "sewing_release_end": start + SEWING_RELEASE_END,
         "gravity_ramp_start": start + GRAVITY_RAMP_START,
         "gravity_ramp_end": start + GRAVITY_RAMP_END,
         "expand_ramp_start": start + EXPANSION_RAMP_START,
@@ -581,7 +616,7 @@ def staged_frames():
 
 
 def configure_sewing_force_driver(obj, modifier):
-    """Ramp sewing force gradually and keep it at a bounded final value."""
+    """Close seams gradually, then reduce their persistent convergence force."""
 
     settings = modifier.settings
     settings.driver_remove("sewing_force_max")
@@ -593,12 +628,21 @@ def configure_sewing_force_driver(obj, modifier):
             "SEWING_FORCE_START 必须大于 0 且不高于 MAX_SEWING_FORCE。"
         )
 
+    if not (0.0 < SEWING_FORCE_SUSTAIN < MAX_SEWING_FORCE):
+        raise RuntimeError(
+            "SEWING_FORCE_SUSTAIN 必须大于 0 且低于 MAX_SEWING_FORCE。"
+        )
+
     frames = staged_frames()
     ramp_start = float(frames["sewing_ramp_start"])
     ramp_end = float(frames["sewing_ramp_end"])
+    release_start = float(frames["sewing_release_start"])
+    release_end = float(frames["sewing_release_end"])
     if ramp_end <= ramp_start:
         settings.sewing_force_max = MAX_SEWING_FORCE
         return f"constant {MAX_SEWING_FORCE:g}"
+    if release_start < ramp_end or release_end <= release_start:
+        raise RuntimeError("Sewing release 必须在 ramp 完成后开始并具有正帧长。")
 
     driver = settings.driver_add("sewing_force_max").driver
     driver.type = "SCRIPTED"
@@ -606,18 +650,23 @@ def configure_sewing_force_driver(obj, modifier):
         f"{SEWING_FORCE_START:g}+"
         f"{MAX_SEWING_FORCE - SEWING_FORCE_START:g}*"
         f"max(0.0,min(1.0,(frame-{ramp_start:g})/"
-        f"{ramp_end - ramp_start:g}))"
+        f"{ramp_end - ramp_start:g}))-"
+        f"{MAX_SEWING_FORCE - SEWING_FORCE_SUSTAIN:g}*"
+        f"max(0.0,min(1.0,(frame-{release_start:g})/"
+        f"{release_end - release_start:g}))"
     )
     obj["cloth_sewing_force_start"] = SEWING_FORCE_START
     obj["cloth_sewing_force"] = MAX_SEWING_FORCE
+    obj["cloth_sewing_force_sustain"] = SEWING_FORCE_SUSTAIN
     return (
         f"{SEWING_FORCE_START:g} -> {MAX_SEWING_FORCE:g} "
-        f"by frame {ramp_end:g}"
+        f"by frame {ramp_end:g} -> {SEWING_FORCE_SUSTAIN:g} "
+        f"by frame {release_end:g}"
     )
 
 
 def configure_gravity_driver(modifier):
-    """Hold gravity off for seam matching, then ramp it in smoothly."""
+    """Apply gravity from frame one and ramp it to full strength smoothly."""
 
     effector_weights = getattr(modifier.settings, "effector_weights", None)
     if effector_weights is None:
@@ -802,18 +851,19 @@ def configure_expansion_fields(obj, has_pin):
     minimum, maximum = cloth_world_bounds(obj)
     span_x = maximum.x - minimum.x
     span_y = maximum.y - minimum.y
-    span_z = maximum.z - minimum.z
-
     marker = bpy.data.objects.get(EXPANSION_CENTER_OBJECT_NAME)
     if marker is not None:
         center = marker.matrix_world.translation.copy()
-        placement_source = EXPANSION_CENTER_OBJECT_NAME
+        placement_source = f"{EXPANSION_CENTER_OBJECT_NAME} X/Y + forced-above Z"
     else:
         center = minimum.copy()
         center.x = (minimum.x + maximum.x) * 0.5
         center.y = (minimum.y + maximum.y) * 0.5
-        center.z = minimum.z + span_z * EXPANSION_HEIGHT_FACTOR
-        placement_source = "cloth bounds"
+        placement_source = "cloth bounds + forced-above Z"
+    # A radial Force located inside/below the cover pushes upper panels upward.
+    # Force every expansion center above the highest base-mesh vertex so all
+    # vertical components point down while horizontal components still unfold.
+    center.z = maximum.z + EXPANSION_FORCE_ABOVE_TOP_MM / 1000.0
 
     use_x_axis = span_x >= span_y
     length_span = span_x if use_x_axis else span_y
@@ -904,6 +954,29 @@ def clear_legacy_rear_pull_fields(obj):
     return cleared
 
 
+def clear_hem_down_fields(obj):
+    """Disable HEM directional winds previously generated for this cloth."""
+
+    names = {
+        name
+        for name in str(obj.get("cloth_hem_down_objects", "")).split(",")
+        if name
+    }
+    suffix = f"_{obj.name}"
+    for candidate in bpy.data.objects:
+        if candidate.name.startswith(HEM_DOWN_OBJECT_PREFIX) and (
+            candidate.name.endswith(suffix) or candidate.name in names
+        ):
+            names.add(candidate.name)
+
+    cleared = 0
+    for name in names:
+        if disable_generated_field(bpy.data.objects.get(name)):
+            cleared += 1
+    obj["cloth_hem_down_objects"] = ""
+    return cleared
+
+
 def source_group_vertex_weights(obj, group_name):
     """Return ``(vertex index, weight)`` pairs from one vertex group."""
 
@@ -991,8 +1064,12 @@ def get_or_create_rear_drag_weight_modifier(obj, cloth_modifier):
     return modifier
 
 
-def get_or_rebuild_rear_drag_shape_key(obj, source_weights):
-    """Create an idempotent outward-and-down target for the semantic hem."""
+def get_or_rebuild_rear_drag_shape_key(
+    obj,
+    source_weights,
+    source_weights_by_group,
+):
+    """Create independent straight-down targets for the front and rear hems."""
 
     if obj.data.shape_keys is None:
         obj.shape_key_add(name="Basis", from_mix=False)
@@ -1007,27 +1084,57 @@ def get_or_rebuild_rear_drag_shape_key(obj, source_weights):
         target.data[vertex_index].co = basis.data[vertex_index].co
 
     inverse_world = obj.matrix_world.inverted_safe()
-    marker = bpy.data.objects.get(EXPANSION_CENTER_OBJECT_NAME)
-    if marker is not None:
-        horizontal_center = marker.matrix_world.translation.copy()
-    else:
-        minimum, maximum = cloth_world_bounds(obj)
-        horizontal_center = minimum.copy()
-        horizontal_center.x = (minimum.x + maximum.x) * 0.5
-        horizontal_center.y = (minimum.y + maximum.y) * 0.5
-    horizontal_center.z = 0.0
+    source_world_points = {
+        vertex_index: obj.matrix_world @ basis.data[vertex_index].co
+        for vertex_index, _source_weight in source_weights
+    }
+    target_z_by_vertex = {}
+    group_target_z = {}
+    group_vertex_indices = {}
+    for group_name, group_weights in source_weights_by_group.items():
+        if not group_weights:
+            continue
+        group_vertex_indices[group_name] = {
+            vertex_index for vertex_index, _source_weight in group_weights
+        }
+        lowest_source_z = min(
+            source_world_points[vertex_index].z
+            for vertex_index, _source_weight in group_weights
+        )
+        target_z = lowest_source_z - REAR_DRAG_DISTANCE_MM / 1000.0
+        group_target_z[group_name] = target_z
+        for vertex_index, _source_weight in group_weights:
+            target_z_by_vertex[vertex_index] = min(
+                target_z_by_vertex.get(vertex_index, target_z),
+                target_z,
+            )
+
+    actual_down_distances_mm = []
+    actual_down_by_group = {name: [] for name in source_weights_by_group}
 
     for vertex_index, _source_weight in source_weights:
-        world_point = obj.matrix_world @ basis.data[vertex_index].co
-        outward = world_point.copy()
-        outward.z = 0.0
-        outward -= horizontal_center
-        if outward.length_squared > 1.0e-12:
-            outward.normalize()
-        world_target = world_point + outward * (REAR_DRAG_OUTWARD_MM / 1000.0)
-        world_target.z -= REAR_DRAG_DISTANCE_MM / 1000.0
+        world_point = source_world_points[vertex_index]
+        world_target = world_point.copy()
+        if REAR_DRAG_LEVEL_TO_LOWEST:
+            world_target.z = target_z_by_vertex[vertex_index]
+        else:
+            world_target.z -= REAR_DRAG_DISTANCE_MM / 1000.0
+        actual_down_mm = (world_point.z - world_target.z) * 1000.0
+        actual_down_distances_mm.append(actual_down_mm)
+        for group_name, vertex_indices in group_vertex_indices.items():
+            if vertex_index in vertex_indices:
+                actual_down_by_group[group_name].append(actual_down_mm)
         target.data[vertex_index].co = inverse_world @ world_target
 
+    obj["cloth_rear_drag_level_to_lowest"] = REAR_DRAG_LEVEL_TO_LOWEST
+    obj["cloth_rear_drag_target_z_world"] = min(group_target_z.values())
+    obj["cloth_rear_drag_min_actual_down_mm"] = min(actual_down_distances_mm)
+    obj["cloth_rear_drag_max_actual_down_mm"] = max(actual_down_distances_mm)
+    for group_name, distances in actual_down_by_group.items():
+        if distances:
+            obj[f"cloth_{group_name}_target_z_world"] = group_target_z[group_name]
+            obj[f"cloth_{group_name}_min_actual_down_mm"] = min(distances)
+            obj[f"cloth_{group_name}_max_actual_down_mm"] = max(distances)
     target.value = 0.0
     return target
 
@@ -1062,138 +1169,171 @@ def disable_rear_drag(obj, modifier):
 
 
 def configure_rear_drag(obj, modifier):
-    """Pull HEM_REAR down and retain weak roof/hem guidance through frame 30."""
+    """Create localized, mostly vertical winds for both semantic HEM groups."""
 
     old_field_count = clear_legacy_rear_pull_fields(obj)
-    if not ENABLE_REAR_DRAG:
-        disable_rear_drag(obj, modifier)
-        return None, f"disabled; cleared {old_field_count} old fields"
-    if not (
-        0.0 < REAR_DRAG_DISTANCE_MM <= MAX_SAFE_REAR_DRAG_DISTANCE_MM
-    ):
-        raise RuntimeError(
-            f"REAR_DRAG_DISTANCE_MM={REAR_DRAG_DISTANCE_MM} 超出安全范围；"
-            f"90 帧预设请使用 1 到 {MAX_SAFE_REAR_DRAG_DISTANCE_MM:g} mm。"
-        )
-    if not (0.0 <= REAR_DRAG_OUTWARD_MM <= MAX_SAFE_REAR_DRAG_OUTWARD_MM):
-        raise RuntimeError(
-            f"REAR_DRAG_OUTWARD_MM={REAR_DRAG_OUTWARD_MM} 超出安全范围；"
-            f"请使用 0 到 {MAX_SAFE_REAR_DRAG_OUTWARD_MM:g} mm。"
-        )
-    if not (0.0 < REAR_DRAG_VERTEX_WEIGHT <= 1.0):
-        raise RuntimeError("REAR_DRAG_VERTEX_WEIGHT 必须在 0 到 1 之间。")
-    if not (0.0 < REAR_DRAG_RELEASE_VERTEX_WEIGHT <= 0.02):
-        raise RuntimeError(
-            "REAR_DRAG_RELEASE_VERTEX_WEIGHT 必须大于 0 且不高于 0.02。"
-        )
-    if not (0.0 <= REAR_DRAG_SUSTAIN_FACTOR <= 1.0):
-        raise RuntimeError("REAR_DRAG_SUSTAIN_FACTOR 必须在 0 到 1 之间。")
-    if not (0.0 <= REAR_DRAG_SUSTAIN_PIN_FACTOR <= 1.0):
-        raise RuntimeError("REAR_DRAG_SUSTAIN_PIN_FACTOR 必须在 0 到 1 之间。")
-    if REAR_DRAG_PIN_STIFFNESS <= 0.0:
-        raise RuntimeError("REAR_DRAG_PIN_STIFFNESS 必须大于 0。")
+    old_field_count += clear_hem_down_fields(obj)
 
-    source_weights = source_group_vertex_weights(obj, REAR_DRAG_GROUP_NAME)
-    if not source_weights:
-        disable_rear_drag(obj, modifier)
-        return None, f"missing or empty {REAR_DRAG_GROUP_NAME}"
+    # Explicitly remove the V16 XYZ HEM goal. Its fixed Basis X/Y coordinates
+    # are the source of the unwanted front/rear snap seen after frame 50.
+    disable_rear_drag(obj, modifier)
 
     roof_weights = (
         source_group_vertex_weights(obj, PIN_GROUP_NAME)
         if ENABLE_ROOF_PIN_DURING_SIMULATION
         else []
     )
-    pin_group, drag_group = rebuild_rear_drag_pin_groups(
+    roof_pin_weights = (
+        (vertex_index, source_weight * PIN_VERTEX_WEIGHT)
+        for vertex_index, source_weight in roof_weights
+    )
+    pin_group = replace_weight_group(
         obj,
-        source_weights,
-        roof_weights,
+        REAR_DRAG_PIN_GROUP_NAME,
+        roof_pin_weights,
     )
-    mix_modifier = get_or_create_rear_drag_weight_modifier(obj, modifier)
-    target = get_or_rebuild_rear_drag_shape_key(obj, source_weights)
-    frames = staged_frames()
-    ramp_start = float(frames["drag_ramp_start"])
-    ramp_end = float(frames["drag_ramp_end"])
-    hold_end = float(frames["drag_hold_end"])
-    release_end = float(frames["drag_release_end"])
-    sustain_end = float(frames["drag_sustain_end"])
-    # Ramp to the full HEM pin, then soften to a nonzero positional hold.
-    # Keeping a weak hold prevents the hem from returning to its high Basis
-    # position during simulations that continue beyond the 30-frame preset.
-    drag_activity_expression = (
-        f"max(0.0,min(1.0,(frame-{ramp_start:g})/"
-        f"{ramp_end - ramp_start:g}))-"
-        f"{1.0 - REAR_DRAG_SUSTAIN_PIN_FACTOR:g}*"
-        f"max(0.0,min(1.0,(frame-{hold_end:g})/"
-        f"{release_end - hold_end:g}))"
-    )
+    modifier.settings.vertex_group_mass = pin_group.name if roof_weights else ""
+    modifier.settings.pin_stiffness = PIN_STIFFNESS if roof_weights else 0.0
 
-    # Drivers are evaluated by Blender as animation input. Unlike writing
-    # Cloth settings from frame_change_pre, they do not invalidate the point
-    # cache when Bake reaches the first active drag frame.
-    target.driver_remove("value")
-    target_driver = target.driver_add("value").driver
-    target_driver.type = "SCRIPTED"
-    target_driver.expression = (
-        f"max(0.0,min(1.0,(frame-{ramp_start:g})/"
-        f"{ramp_end - ramp_start:g}))-"
-        f"{1.0 - REAR_DRAG_SUSTAIN_FACTOR:g}*"
-        f"max(0.0,min(1.0,(frame-{release_end:g})/"
-        f"{sustain_end - release_end:g}))"
-    )
-
-    mix_modifier.driver_remove("mask_constant")
-    mix_driver = mix_modifier.driver_add("mask_constant").driver
-    mix_driver.type = "SCRIPTED"
-    mix_driver.expression = drag_activity_expression
-
-    modifier.settings.driver_remove("pin_stiffness")
-    stiffness_driver = modifier.settings.driver_add("pin_stiffness").driver
-    stiffness_driver.type = "SCRIPTED"
-    stiffness_driver.expression = (
-        f"{PIN_STIFFNESS:g}+"
-        f"{REAR_DRAG_PIN_STIFFNESS - PIN_STIFFNESS:g}*"
-        f"({drag_activity_expression})"
-    )
-    modifier.settings.vertex_group_mass = pin_group.name
-
-    # Remove V9 handler schedule data if this .blend was already configured by
-    # the pre-driver implementation that stopped Cloth Bake after three frames.
-    obj["car_cover_rear_drag_schedule"] = False
-    for property_name in (
-        "car_cover_rear_drag_frames",
-        "car_cover_rear_drag_factors",
-        "car_cover_rear_drag_stiffnesses",
+    if not ENABLE_REAR_DRAG:
+        return None, f"disabled; cleared {old_field_count} old fields"
+    if HEM_DOWN_FIELD_COUNT_PER_GROUP < 1:
+        raise RuntimeError("HEM_DOWN_FIELD_COUNT_PER_GROUP 必须至少为 1。")
+    if HEM_DOWN_STRENGTH <= 0.0:
+        raise RuntimeError("HEM_DOWN_STRENGTH 必须大于 0。")
+    if not (
+        0.0 < HEM_DOWN_SUSTAIN_STRENGTH
+        <= HEM_DOWN_EARLY_STRENGTH
+        < HEM_DOWN_STRENGTH
     ):
-        if property_name in obj:
-            del obj[property_name]
-    obj["car_cover_rear_drag_shape_key"] = target.name
-    obj["car_cover_rear_drag_pin_group"] = pin_group.name
-    obj["car_cover_rear_drag_weight_group"] = drag_group.name
-    obj["car_cover_rear_drag_mix_modifier"] = mix_modifier.name
-    obj["car_cover_rear_drag_modifier"] = modifier.name
-    obj["car_cover_rear_drag_driver"] = True
+        raise RuntimeError(
+            "HEM down 强度必须满足 0 < sustain <= early < peak。"
+        )
+    if not (0.0 <= HEM_SLIDE_HORIZONTAL_FACTOR <= 0.25):
+        raise RuntimeError("HEM_SLIDE_HORIZONTAL_FACTOR 必须在 0 到 0.25 之间。")
+    if not (0.0 < HEM_DOWN_MIN_DISTANCE_MM < HEM_DOWN_MAX_DISTANCE_MM):
+        raise RuntimeError("HEM down Wind 的最小作用距离必须小于最大作用距离。")
 
-    obj["cloth_rear_drag_group"] = REAR_DRAG_GROUP_NAME
-    obj["cloth_rear_drag_distance_mm"] = REAR_DRAG_DISTANCE_MM
-    obj["cloth_rear_drag_outward_mm"] = REAR_DRAG_OUTWARD_MM
-    obj["cloth_rear_drag_pin_stiffness"] = REAR_DRAG_PIN_STIFFNESS
-    obj["cloth_rear_drag_vertex_count"] = len(source_weights)
+    source_weights_by_group = {
+        group_name: source_group_vertex_weights(obj, group_name)
+        for group_name in HEM_DRAG_GROUP_NAMES
+    }
+    missing_groups = [
+        group_name
+        for group_name, weights in source_weights_by_group.items()
+        if not weights
+    ]
+    if missing_groups:
+        return None, f"missing or empty {' / '.join(missing_groups)}"
+
+    minimum, maximum = cloth_world_bounds(obj)
+    cloth_center = (minimum + maximum) * 0.5
+    frames = staged_frames()
+    field_objects = []
+    direction_notes = []
+
+    for group_name in HEM_DRAG_GROUP_NAMES:
+        points = vertex_group_world_points(obj, group_name)
+        center = points[0].copy()
+        for point in points[1:]:
+            center += point
+        center /= len(points)
+
+        span_x = max(point.x for point in points) - min(point.x for point in points)
+        span_y = max(point.y for point in points) - min(point.y for point in points)
+        spread_axis = 0 if span_x >= span_y else 1
+        ordered_points = sorted(points, key=lambda point: point[spread_axis])
+
+        outward = Vector((center.x - cloth_center.x, center.y - cloth_center.y, 0.0))
+        if outward.length_squared > 1.0e-12:
+            outward.normalize()
+        direction = Vector(
+            (
+                outward.x * HEM_SLIDE_HORIZONTAL_FACTOR,
+                outward.y * HEM_SLIDE_HORIZONTAL_FACTOR,
+                -1.0,
+            )
+        )
+        direction.normalize()
+
+        for field_index in range(HEM_DOWN_FIELD_COUNT_PER_GROUP):
+            fraction = (field_index + 0.5) / HEM_DOWN_FIELD_COUNT_PER_GROUP
+            point_index = round(fraction * (len(ordered_points) - 1))
+            location = ordered_points[point_index].copy()
+            location.z += HEM_DOWN_HEIGHT_MM / 1000.0
+            field_name = (
+                f"{HEM_DOWN_OBJECT_PREFIX}{group_name}_{field_index + 1}_"
+                f"{obj.name}"
+            )
+            field_object = get_or_create_force_field_object(field_name, location)
+            field_object.hide_set(False)
+            field_object.location = location
+            field_object.rotation_euler = Vector(
+                (0.0, 0.0, 1.0)
+            ).rotation_difference(direction).to_euler()
+            field_object.empty_display_type = "CIRCLE"
+            field_object.empty_display_size = 0.14
+            field_object.show_in_front = True
+
+            field = field_object.field
+            field.type = "WIND"
+            field.shape = "PLANE"
+            field.apply_to_location = True
+            field.apply_to_rotation = False
+            field.falloff_type = "SPHERE"
+            field.falloff_power = HEM_DOWN_FALLOFF_POWER
+            field.use_min_distance = True
+            field.distance_min = HEM_DOWN_MIN_DISTANCE_MM / 1000.0
+            field.use_max_distance = True
+            field.distance_max = HEM_DOWN_MAX_DISTANCE_MM / 1000.0
+
+            animate_field_strength(
+                field_object,
+                [
+                    (frames["start"], HEM_DOWN_EARLY_STRENGTH),
+                    (frames["drag_ramp_start"], HEM_DOWN_EARLY_STRENGTH),
+                    (frames["drag_ramp_end"], HEM_DOWN_STRENGTH),
+                    (frames["drag_hold_end"], HEM_DOWN_STRENGTH),
+                    (frames["drag_release_end"], HEM_DOWN_SUSTAIN_STRENGTH),
+                    (frames["drag_sustain_end"], HEM_DOWN_SUSTAIN_STRENGTH),
+                ],
+            )
+            field_object["cloth_hem_group"] = group_name
+            field_object["cloth_hem_field_index"] = field_index + 1
+            field_object["cloth_hem_direction_world"] = list(direction)
+            field_objects.append(field_object)
+        direction_notes.append(
+            f"{group_name}=({direction.x:+.3f},{direction.y:+.3f},"
+            f"{direction.z:+.3f})"
+        )
+
+    obj["car_cover_rear_drag_driver"] = False
+    obj["cloth_rear_drag_group"] = ",".join(HEM_DRAG_GROUP_NAMES)
+    obj["cloth_hem_drag_groups"] = ",".join(HEM_DRAG_GROUP_NAMES)
+    obj["cloth_hem_down_objects"] = ",".join(item.name for item in field_objects)
+    obj["cloth_hem_down_strength"] = HEM_DOWN_STRENGTH
+    obj["cloth_hem_down_early_strength"] = HEM_DOWN_EARLY_STRENGTH
+    obj["cloth_hem_down_sustain_strength"] = HEM_DOWN_SUSTAIN_STRENGTH
+    obj["cloth_hem_slide_horizontal_factor"] = HEM_SLIDE_HORIZONTAL_FACTOR
     obj["cloth_roof_guide_vertex_count"] = len(roof_weights)
 
-    # Replace any old in-memory handler with the driver-safe implementation.
     ensure_force_stage_handler()
     car_cover_force_stage_handler(bpy.context.scene)
     bpy.context.view_layer.update()
     old_field_note = (
-        f", cleared {old_field_count} old winds" if old_field_count else ""
+        f", cleared {old_field_count} old fields" if old_field_count else ""
     )
-    return target, (
-        f"ready ({len(source_weights)} {REAR_DRAG_GROUP_NAME} vertices, "
-        f"{len(roof_weights)} roof anchors, {REAR_DRAG_OUTWARD_MM:g} mm outward, "
-        f"{REAR_DRAG_DISTANCE_MM:g} mm down peak, "
-        f"{REAR_DRAG_DISTANCE_MM * REAR_DRAG_SUSTAIN_FACTOR:g} mm sustain, "
-        f"{REAR_DRAG_SUSTAIN_PIN_FACTOR:.0%} pin hold"
-        f"{old_field_note})"
+    group_counts = ", ".join(
+        f"{group_name}={len(source_weights_by_group[group_name])}"
+        for group_name in HEM_DRAG_GROUP_NAMES
+    )
+    return field_objects[0], (
+        f"ready ({group_counts}, roof anchors={len(roof_weights)}, "
+        f"Wind fields={len(field_objects)}, each "
+        f"{HEM_DOWN_EARLY_STRENGTH:g}->{HEM_DOWN_STRENGTH:g}->"
+        f"{HEM_DOWN_SUSTAIN_STRENGTH:g}, "
+        f"directions {'; '.join(direction_notes)}, "
+        f"XYZ HEM Pin=OFF{old_field_note})"
     )
 
 
@@ -1249,7 +1389,8 @@ def apply_preset(obj):
     obj["cloth_sewing_status"] = sewing_status
     obj["cloth_gravity_status"] = configure_gravity_driver(modifier)
 
-    # Retain the roof anchor; rear-drag setup adds a weak sustained HEM hold.
+    # V20 uses neither a roof anchor nor HEM pins; gravity and collisions alone
+    # determine the fitted position after the temporary sewing convergence.
     pin_group = obj.vertex_groups.get(PIN_GROUP_NAME)
     pin_indices = []
     if pin_group is not None:
@@ -1265,8 +1406,8 @@ def apply_preset(obj):
     has_pin_reference = bool(pin_indices)
 
     if ENABLE_REAR_DRAG:
-        # configure_rear_drag builds one combined weighted group so the single
-        # Cloth Pin slot can guide both HEM_REAR and the weak roof anchor.
+        # HEM fitting uses localized winds; configure_rear_drag later rebuilds
+        # this slot with only the weak roof anchor and removes all HEM pinning.
         settings.vertex_group_mass = ""
     elif not has_pin_reference or not ENABLE_ROOF_PIN_DURING_SIMULATION:
         settings.vertex_group_mass = ""
@@ -1288,13 +1429,16 @@ def apply_preset(obj):
     collision.self_distance_min = SELF_COLLISION_DISTANCE_MM / 1000.0
     collision.self_friction = SELF_COLLISION_FRICTION
 
-    # Ensure the Cloth solver listens to Force fields when this Blender
-    # version exposes per-field effector weights.
+    # V20 is deliberately isolated from every scene Force/Wind effector, not
+    # only the generated objects. This prevents untagged or stale fields from
+    # continuing to influence the cloth after cleanup.
     effector_weights = getattr(settings, "effector_weights", None)
     if effector_weights is not None:
-        effector_weights.force = 1.0
+        effector_weights.force = 1.0 if ENABLE_STAGED_EXPANSION else 0.0
         if hasattr(effector_weights, "wind"):
-            effector_weights.wind = 1.0
+            effector_weights.wind = (
+                1.0 if ENABLE_TOP_DOWN_GUIDE or ENABLE_REAR_DRAG else 0.0
+            )
 
     # This changes only display normals, not simulation geometry or Fit data.
     if SHADE_SMOOTH:
@@ -1328,6 +1472,10 @@ def apply_preset(obj):
     )
 
     rear_drag_target, rear_drag_status = configure_rear_drag(obj, modifier)
+
+    # Replace handlers left by V19 even when every generated field is disabled.
+    ensure_force_stage_handler()
+    car_cover_force_stage_handler(bpy.context.scene)
 
     return (
         was_baked,
@@ -1381,7 +1529,7 @@ def main():
             f"sewing={SEWING_FORCE_START}->{MAX_SEWING_FORCE}, "
             f"self_collision={ENABLE_SELF_COLLISION}, pin={has_pin}, "
             f"top_down={top_down_status}, expansion={expansion_status}, "
-            f"rear_drag={rear_drag_status}"
+            f"hem_down={rear_drag_status}"
         )
 
         if top_down_object is None and ENABLE_TOP_DOWN_GUIDE:
@@ -1396,7 +1544,7 @@ def main():
         if rear_drag_target is None and ENABLE_REAR_DRAG:
             print(
                 f"  [Hem Drag skipped] {rear_drag_status}. "
-                f"需要非空的语义组 {REAR_DRAG_GROUP_NAME}。"
+                f"需要两个非空语义组 {' / '.join(HEM_DRAG_GROUP_NAMES)}。"
             )
 
     print("=" * 64)
@@ -1408,7 +1556,9 @@ def main():
     if ENABLE_SEWING:
         print(
             f"  Sewing max force: {SEWING_FORCE_START:g} -> "
-            f"{MAX_SEWING_FORCE:g} by {frames['sewing_ramp_end']}"
+            f"{MAX_SEWING_FORCE:g} by {frames['sewing_ramp_end']} -> "
+            f"sustain {SEWING_FORCE_SUSTAIN:g} at "
+            f"{frames['sewing_release_end']}"
         )
         print(
             f"  Gravity: {SEWING_GRAVITY_FACTOR:g} through "
@@ -1428,16 +1578,28 @@ def main():
             f"SUSTAIN {EXPANSION_SUSTAIN_STRENGTH:g} from "
             f"{frames['expand_sustain_start']} -> RELEASE "
             f"{frames['expand_release_start']} -> OFF "
-            f"{frames['expand_release_end']}"
+            f"{frames['expand_release_end']}; centers "
+            f"{EXPANSION_FORCE_ABOVE_TOP_MM:g} mm above cloth top"
         )
+    else:
+        print("  Expansion fields: OFF (old CC_EXPAND_* fields cleared)")
     if ENABLE_REAR_DRAG:
         print(
-            f"  HEM_REAR drag: {frames['drag_ramp_start']} -> "
-            f"{frames['drag_ramp_end']} -> {frames['drag_hold_end']} -> "
-            f"SOFT PIN {REAR_DRAG_SUSTAIN_PIN_FACTOR:.0%} at "
-            f"{frames['drag_release_end']} -> "
-            f"TARGET {REAR_DRAG_SUSTAIN_FACTOR:.0%} at "
-            f"{frames['drag_sustain_end']}"
+            f"  HEM_FRONT + HEM_REAR mostly-down Wind: "
+            f"{HEM_DOWN_FIELD_COUNT_PER_GROUP} fields/end, "
+            f"from frame {frames['start']} at {HEM_DOWN_EARLY_STRENGTH:g} each; "
+            f"ramp {frames['drag_ramp_start']} -> peak "
+            f"{HEM_DOWN_STRENGTH:g} at {frames['drag_ramp_end']} -> hold "
+            f"{frames['drag_hold_end']} -> sustain "
+            f"{HEM_DOWN_SUSTAIN_STRENGTH:g} at "
+            f"{frames['drag_release_end']} through {frames['drag_sustain_end']}; "
+            f"XYZ Pin OFF; "
+            f"down:slide = 1:{HEM_SLIDE_HORIZONTAL_FACTOR:g}"
+        )
+    else:
+        print(
+            "  HEM generated fields: OFF; HEM follows the same world gravity "
+            "as the rest of the cloth"
         )
     if bpy.context.scene.frame_end < frames["drag_sustain_end"]:
         print(
@@ -1454,7 +1616,8 @@ def main():
 
     print("")
     print(
-        "V13 前 25 帧优先缝合，第 90 帧关闭展开场并保留弱 HEM 引导。"
+        "V20 不创建任何展开或 HEM 力场；从第 1 帧启用 35% 重力并在第 30 帧达到 "
+        "100%。Sewing Force 在第 30 帧达到 20，随后于第 50 帧降到维持值 2。"
     )
     print(
         "显示细分仅用于观察；进行 Fit 数值分析时请关闭 CC Display Smooth。"
