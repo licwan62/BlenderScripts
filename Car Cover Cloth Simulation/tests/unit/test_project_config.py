@@ -47,7 +47,7 @@ class ProjectConfigTests(unittest.TestCase):
         self.assertGreaterEqual(cloth["damping"]["bending"], 5.0)
         self.assertTrue(cloth["display"]["shade_smooth"])
 
-    def test_standalone_preset_is_self_contained_and_matches_json(self) -> None:
+    def test_standalone_denim_preset_is_self_contained(self) -> None:
         cloth = load_cloth_preset()
         path = PROJECT_ROOT / "scripts" / "blender" / "setup_cloth_standalone.py"
         source = path.read_text(encoding="utf-8")
@@ -78,13 +78,15 @@ class ProjectConfigTests(unittest.TestCase):
                 except (ValueError, TypeError):
                     pass
 
-        self.assertEqual(constants["PRESET_NAME"], "Oxford_210D_CollisionSafe_30F_V11")
-        self.assertGreaterEqual(constants["QUALITY_STEPS"], cloth["simulation"]["quality_steps"])
-        self.assertGreaterEqual(constants["MASS_PER_VERTEX"], 0.08)
-        self.assertLessEqual(constants["MASS_PER_VERTEX"], 0.15)
+        self.assertEqual(constants["PRESET_NAME"], "Blender_Denim_SewExpand_90F_V13")
+        self.assertEqual(constants["MATERIAL_PRESET_NAME"], "Blender Default Denim")
+        self.assertEqual(constants["SIMULATION_END_OFFSET"], 89)
+        self.assertEqual(constants["QUALITY_STEPS"], 12)
+        self.assertEqual(constants["MASS_PER_VERTEX"], 1.0)
         self.assertLessEqual(constants["TIME_SCALE"], 2.0)
-        self.assertGreater(constants["BENDING_STIFFNESS"], cloth["stiffness"]["bending"])
-        self.assertEqual(constants["MAX_SEWING_FORCE"], cloth["sewing"]["max_force"])
+        self.assertEqual(constants["BENDING_STIFFNESS"], 10.0)
+        self.assertGreater(constants["MAX_SEWING_FORCE"], cloth["sewing"]["max_force"])
+        self.assertLessEqual(constants["MAX_SEWING_FORCE"], 30.0)
         self.assertGreater(constants["SEWING_FORCE_START"], 0.0)
         self.assertLess(constants["SEWING_FORCE_START"], constants["MAX_SEWING_FORCE"])
         self.assertLess(
@@ -107,7 +109,8 @@ class ProjectConfigTests(unittest.TestCase):
         self.assertGreater(constants["REAR_DRAG_PIN_STIFFNESS"], 0.0)
         self.assertGreater(constants["REAR_DRAG_VERTEX_WEIGHT"], 0.0)
         self.assertLessEqual(constants["REAR_DRAG_VERTEX_WEIGHT"], 1.0)
-        self.assertEqual(constants["REAR_DRAG_SUSTAIN_FACTOR"], 0.0)
+        self.assertEqual(constants["REAR_DRAG_SUSTAIN_FACTOR"], 1.0)
+        self.assertGreater(constants["REAR_DRAG_SUSTAIN_PIN_FACTOR"], 0.0)
         self.assertGreater(constants["REAR_DRAG_RELEASE_VERTEX_WEIGHT"], 0.0)
         self.assertLessEqual(constants["REAR_DRAG_RELEASE_VERTEX_WEIGHT"], 0.02)
         self.assertGreater(constants["EXPANSION_STRENGTH"], 0.0)
@@ -128,16 +131,24 @@ class ProjectConfigTests(unittest.TestCase):
         self.assertEqual(constants["COMPRESSION_STIFFNESS"], 40.0)
         self.assertEqual(constants["SHEAR_STIFFNESS"], 40.0)
         self.assertEqual(constants["TENSION_DAMPING"], 25.0)
+        self.assertGreaterEqual(
+            constants["EXPANSION_RAMP_START"],
+            constants["SEWING_RAMP_END"],
+        )
+        self.assertLess(
+            constants["GRAVITY_RAMP_START"],
+            constants["GRAVITY_RAMP_END"],
+        )
         self.assertGreater(
             constants["REAR_DRAG_RELEASE_END"],
             constants["EXPANSION_HOLD_END"],
         )
-        self.assertLessEqual(constants["REAR_DRAG_RELEASE_END"], 29)
+        self.assertLessEqual(constants["REAR_DRAG_RELEASE_END"], 89)
         self.assertGreater(
             constants["REAR_DRAG_SUSTAIN_END"],
             constants["REAR_DRAG_RELEASE_END"],
         )
-        self.assertLessEqual(constants["REAR_DRAG_SUSTAIN_END"], 29)
+        self.assertLessEqual(constants["REAR_DRAG_SUSTAIN_END"], 89)
 
     def test_fit_thresholds_remain_marked_for_calibration(self) -> None:
         thresholds = load_fit_thresholds()
