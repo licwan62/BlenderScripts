@@ -35,11 +35,11 @@ doc/AGENT.md            完整设计依据
 
 `SmoothDrape_V2` 针对 50 mm 三角网格减少细密碎褶：降低面内压缩/剪切刚度，提高弯曲阻尼，并启用仅影响显示法线的 Shade Smooth。重新应用预设后必须删除旧 Cloth Bake 再模拟。
 
-如果需要把脚本直接保存在 `.blend` 的 Text block 中，请使用 `scripts/blender/setup_cloth_standalone.py`。该副本不读取 JSON，也不依赖项目内的其他 Python 模块。独立版 ExpandedFit 30F V10 使用 0.12 kg 顶点质量、1.5 Time Scale，并把 Sewing Max Force 从 2 渐增至 6；三个对称径向力场先展开车罩，随后维持 0.18 的弱展开力。`HEM_REAR` 通过专属 Shape Key 和组合软 Pin 向下牵引，峰值 220 mm，最终保留 35% 张力；`PIN_ROOF` 同时作为小范围弱锚点，抑制第 13–30 帧的整体下滑和坍缩。
+如果需要把脚本直接保存在 `.blend` 的 Text block 中，请使用 `scripts/blender/setup_cloth_standalone.py`。该副本不读取 JSON，也不依赖项目内的其他 Python 模块。独立版 CollisionSafe 30F V11 使用 0.12 kg 顶点质量、1.5 Time Scale，并把 Sewing Max Force 从 2 渐增至 6；五个径向力场覆盖车头、车尾及四角，初期峰值 0.75，随后维持 0.10 的弱展开力。启用 `HEM_REAR` 时，其目标相对车罩中心向外 100 mm、向下 220 mm，有效 Pin 权重在第 13 帧完全释放；之后组合 Pin 只保留 `PIN_ROOF` 弱锚点，避免固定 X/Y 目标把下摆拉入碰撞凹槽。
 
 展开辅助力采用 `frame_change_pre` 调度；Sewing、后摆 Shape Key 与 Pin 强度使用持久化 Driver，避免逐帧改写 Cloth 设置而中断 Bake。两者都不创建 Action，兼容 Blender 5.x 的分层动画和依赖图。
 
-V10 的第 30 帧是带弱展开力和弱 Pin 的展示状态，并非完全无约束的 Fit 平衡；数值 Fit 分析应另行把两个 sustain 参数设为 0，并关闭持续屋顶 Pin。
+V11 的第 30 帧仍带弱展开力和 `PIN_ROOF`，并非完全无约束的 Fit 平衡；数值 Fit 分析应另行把展开 sustain 设为 0，并关闭持续屋顶 Pin。
 
 所有长度配置均显式使用 `_mm` 后缀；Blender 脚本内部按 `1 BU = 1 m` 换算。
 

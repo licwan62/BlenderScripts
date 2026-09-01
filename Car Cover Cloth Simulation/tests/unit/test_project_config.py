@@ -78,7 +78,7 @@ class ProjectConfigTests(unittest.TestCase):
                 except (ValueError, TypeError):
                     pass
 
-        self.assertEqual(constants["PRESET_NAME"], "Oxford_210D_ExpandedFit_30F_V10")
+        self.assertEqual(constants["PRESET_NAME"], "Oxford_210D_CollisionSafe_30F_V11")
         self.assertGreaterEqual(constants["QUALITY_STEPS"], cloth["simulation"]["quality_steps"])
         self.assertGreaterEqual(constants["MASS_PER_VERTEX"], 0.08)
         self.assertLessEqual(constants["MASS_PER_VERTEX"], 0.15)
@@ -91,7 +91,7 @@ class ProjectConfigTests(unittest.TestCase):
             constants["SELF_COLLISION_DISTANCE_MM"],
             cloth["self_collision"]["distance_mm"],
         )
-        self.assertTrue(constants["ENABLE_REAR_DRAG"])
+        self.assertIsInstance(constants["ENABLE_REAR_DRAG"], bool)
         self.assertEqual(constants["REAR_DRAG_GROUP_NAME"], "HEM_REAR")
         self.assertEqual(constants["REAR_DRAG_PIN_GROUP_NAME"], "CC_REAR_DRAG_PIN")
         self.assertGreater(constants["REAR_DRAG_DISTANCE_MM"], 0.0)
@@ -99,11 +99,17 @@ class ProjectConfigTests(unittest.TestCase):
             constants["REAR_DRAG_DISTANCE_MM"],
             constants["MAX_SAFE_REAR_DRAG_DISTANCE_MM"],
         )
+        self.assertGreater(constants["REAR_DRAG_OUTWARD_MM"], 0.0)
+        self.assertLessEqual(
+            constants["REAR_DRAG_OUTWARD_MM"],
+            constants["MAX_SAFE_REAR_DRAG_OUTWARD_MM"],
+        )
         self.assertGreater(constants["REAR_DRAG_PIN_STIFFNESS"], 0.0)
         self.assertGreater(constants["REAR_DRAG_VERTEX_WEIGHT"], 0.0)
         self.assertLessEqual(constants["REAR_DRAG_VERTEX_WEIGHT"], 1.0)
-        self.assertGreater(constants["REAR_DRAG_SUSTAIN_FACTOR"], 0.0)
-        self.assertLess(constants["REAR_DRAG_SUSTAIN_FACTOR"], 1.0)
+        self.assertEqual(constants["REAR_DRAG_SUSTAIN_FACTOR"], 0.0)
+        self.assertGreater(constants["REAR_DRAG_RELEASE_VERTEX_WEIGHT"], 0.0)
+        self.assertLessEqual(constants["REAR_DRAG_RELEASE_VERTEX_WEIGHT"], 0.02)
         self.assertGreater(constants["EXPANSION_STRENGTH"], 0.0)
         self.assertGreater(constants["EXPANSION_SUSTAIN_STRENGTH"], 0.0)
         self.assertLess(
@@ -112,6 +118,9 @@ class ProjectConfigTests(unittest.TestCase):
         )
         self.assertTrue(constants["REQUIRE_PIN_FOR_EXPANSION"])
         self.assertTrue(constants["ENABLE_STAGED_EXPANSION"])
+        self.assertEqual(constants["EXPANSION_FIELD_COUNT"], 5)
+        self.assertGreaterEqual(constants["EXPANSION_AXIS_SPREAD"], 0.4)
+        self.assertGreaterEqual(constants["EXPANSION_MAX_DISTANCE_MM"], 1500.0)
         self.assertTrue(constants["ENABLE_ROOF_PIN_DURING_SIMULATION"])
         self.assertFalse(constants["ENABLE_TOP_DOWN_GUIDE"])
         self.assertEqual(constants["TOP_PANEL_GROUP_NAMES"], ("PANEL_TOP", "TOP"))

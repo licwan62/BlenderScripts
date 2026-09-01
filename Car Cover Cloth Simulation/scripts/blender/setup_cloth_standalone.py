@@ -14,15 +14,15 @@ import bpy
 
 
 # ============================================================
-# EMBEDDED PRESET: Oxford_210D_ExpandedFit_30F_V10
+# EMBEDDED PRESET: Oxford_210D_CollisionSafe_30F_V11
 # Assumptions:
 # - 1 Blender Unit = 1 metre
 # - Average cloth mesh edge length is approximately 50 mm
-# - V10 intentionally retains weak guide forces for an expanded presentation
-#   state; disable the sustain settings for unconstrained Fit analysis
+# - HEM drag is fully released before final Fit; only a weak roof anchor and
+#   bounded radial expansion remain active through frame 30
 # ============================================================
 
-PRESET_NAME = "Oxford_210D_ExpandedFit_30F_V10"
+PRESET_NAME = "Oxford_210D_CollisionSafe_30F_V11"
 MESH_EDGE_TARGET_MM = 50.0
 
 QUALITY_STEPS = 60
@@ -48,9 +48,9 @@ SEWING_RAMP_START = 0
 SEWING_RAMP_END = 8
 
 ENABLE_OBJECT_COLLISION = True
-COLLISION_QUALITY = 8
-OBJECT_COLLISION_DISTANCE_MM = 5.0
-OBJECT_COLLISION_FRICTION = 3.0
+COLLISION_QUALITY = 12
+OBJECT_COLLISION_DISTANCE_MM = 10.0
+OBJECT_COLLISION_FRICTION = 1.5
 
 ENABLE_SELF_COLLISION = True
 SELF_COLLISION_DISTANCE_MM = 2.5
@@ -67,25 +67,30 @@ DISPLAY_SUBSURF_LEVELS = 1
 DISPLAY_SUBSURF_RENDER_LEVELS = 2
 
 # HEM_REAR-only downward drag. Wind and Force fields cannot be filtered by a
-# cloth vertex group, so the guide uses a shape-key target plus a sustained
-# soft Cloth pin. The target moves every HEM_REAR vertex by the same world-Z
-# distance, which tensions the panel without gathering the hem toward a point.
+# cloth vertex group, so the guide uses a shape-key target plus a staged
+# soft Cloth pin. The target moves every HEM_REAR vertex away from the cover
+# center and down, so its active target does not point into collision recesses.
 ENABLE_REAR_DRAG = False
 REAR_DRAG_GROUP_NAME = "HEM_REAR"
 REAR_DRAG_PIN_GROUP_NAME = "CC_REAR_DRAG_PIN"
+REAR_DRAG_WEIGHT_GROUP_NAME = "CC_REAR_DRAG_WEIGHT"
+REAR_DRAG_MIX_MODIFIER_NAME = "CC Rear Drag Weight"
 REAR_DRAG_SHAPE_KEY_NAME = "CC_REAR_DRAG_TARGET"
 REAR_DRAG_DISTANCE_MM = 220.0
+REAR_DRAG_OUTWARD_MM = 100.0
 REAR_DRAG_PIN_STIFFNESS = 1.0
 REAR_DRAG_VERTEX_WEIGHT = 0.25
-REAR_DRAG_SUSTAIN_FACTOR = 0.35
+REAR_DRAG_SUSTAIN_FACTOR = 0.0
+REAR_DRAG_RELEASE_VERTEX_WEIGHT = 0.005
 MAX_SAFE_REAR_DRAG_DISTANCE_MM = 500.0
+MAX_SAFE_REAR_DRAG_OUTWARD_MM = 300.0
 
 # Names from V7/V8 are retained only so rerunning V9 can stop and hide the old
 # generated rear Wind fields rather than allowing both guides to act at once.
 LEGACY_REAR_PULL_OBJECT_PREFIX = "CC_REAR_PULL_"
 
-# V9 replaces the broad TOP Wind with the HEM_REAR-only drag below. Keeping
-# this switch and cleanup path makes rerunning the script disable old V7/V8
+# V11 keeps the broad TOP Wind disabled. This cleanup path makes rerunning the
+# script disable old V7/V8
 # TOP Wind objects already stored in the .blend file.
 ENABLE_TOP_DOWN_GUIDE = False
 TOP_DOWN_OBJECT_PREFIX = "CC_TOP_DOWN_"
@@ -101,20 +106,20 @@ TOP_DOWN_RELEASE_END = 5
 
 # Staged expansion fields. Three bounded radial Force effectors are placed
 # along the cloth object's longest horizontal axis. They expand the open cover
-# without relying on closed-volume Cloth Pressure. V10 retains a weak sustain
+# without relying on closed-volume Cloth Pressure. V11 retains a weak sustain
 # force through the final frame so the open cover does not collapse after the
 # initial expansion stage.
 ENABLE_STAGED_EXPANSION = True
 REQUIRE_PIN_FOR_EXPANSION = True
 EXPANSION_CENTER_OBJECT_NAME = "COVER_AIR_CENTER"
 EXPANSION_OBJECT_PREFIX = "CC_EXPAND_"
-EXPANSION_FIELD_COUNT = 3
-EXPANSION_AXIS_SPREAD = 0.24
+EXPANSION_FIELD_COUNT = 5
+EXPANSION_AXIS_SPREAD = 0.42
 EXPANSION_HEIGHT_FACTOR = 0.45
-EXPANSION_STRENGTH = 1.2
-EXPANSION_SUSTAIN_STRENGTH = 0.18
+EXPANSION_STRENGTH = 0.75
+EXPANSION_SUSTAIN_STRENGTH = 0.10
 EXPANSION_MIN_DISTANCE_MM = 250.0
-EXPANSION_MAX_DISTANCE_MM = 1200.0
+EXPANSION_MAX_DISTANCE_MM = 1600.0
 EXPANSION_FALLOFF_POWER = 1.0
 
 # Stage offsets are relative to Scene Start. Guides ramp gradually to avoid an
@@ -537,7 +542,7 @@ def configure_top_down_guide(obj):
 
 
 def configure_expansion_fields(obj, has_pin):
-    """Create temporary bounded radial fields that unfold the open cover."""
+    """Create bounded radial fields that unfold and weakly sustain the cover."""
 
     if not ENABLE_STAGED_EXPANSION:
         old_names = {
@@ -686,31 +691,79 @@ def source_group_vertex_weights(obj, group_name):
     return result
 
 
-def rebuild_rear_drag_pin_group(obj, source_weights, roof_weights):
-    """Build one weighted guide group for the rear hem and weak roof anchor."""
+def replace_weight_group(obj, group_name, weighted_indices):
+    """Replace one generated group without modifying semantic source groups."""
 
-    old_group = obj.vertex_groups.get(REAR_DRAG_PIN_GROUP_NAME)
+    old_group = obj.vertex_groups.get(group_name)
     if old_group is not None:
         obj.vertex_groups.remove(old_group)
-    pin_group = obj.vertex_groups.new(name=REAR_DRAG_PIN_GROUP_NAME)
-    combined_weights = {}
-    for vertex_index, source_weight in source_weights:
-        combined_weights[vertex_index] = min(
-            1.0,
-            source_weight * REAR_DRAG_VERTEX_WEIGHT,
-        )
+    group = obj.vertex_groups.new(name=group_name)
+    for vertex_index, weight in weighted_indices:
+        group.add([vertex_index], min(1.0, max(0.0, weight)), "REPLACE")
+    return group
+
+
+def rebuild_rear_drag_pin_groups(obj, source_weights, roof_weights):
+    """Build a roof base group plus a separately animated HEM contribution."""
+
+    base_weights = {}
     for vertex_index, source_weight in roof_weights:
-        combined_weights[vertex_index] = max(
-            combined_weights.get(vertex_index, 0.0),
-            min(1.0, source_weight * PIN_VERTEX_WEIGHT),
+        base_weights[vertex_index] = min(
+            1.0,
+            source_weight * PIN_VERTEX_WEIGHT,
         )
-    for vertex_index, weight in combined_weights.items():
-        pin_group.add([vertex_index], weight, "REPLACE")
-    return pin_group
+    # Keep a tiny HEM membership so Cloth creates its pin constraints at frame
+    # start. The animated mix adds the usable weight only during the drag.
+    for vertex_index, source_weight in source_weights:
+        base_weights[vertex_index] = max(
+            base_weights.get(vertex_index, 0.0),
+            min(1.0, source_weight * REAR_DRAG_RELEASE_VERTEX_WEIGHT),
+        )
+    pin_group = replace_weight_group(
+        obj,
+        REAR_DRAG_PIN_GROUP_NAME,
+        base_weights.items(),
+    )
+    drag_group = replace_weight_group(
+        obj,
+        REAR_DRAG_WEIGHT_GROUP_NAME,
+        (
+            (vertex_index, source_weight * REAR_DRAG_VERTEX_WEIGHT)
+            for vertex_index, source_weight in source_weights
+        ),
+    )
+    return pin_group, drag_group
+
+
+def get_or_create_rear_drag_weight_modifier(obj, cloth_modifier):
+    """Create a VGroup mixer and place it immediately before Cloth."""
+
+    modifier = obj.modifiers.get(REAR_DRAG_MIX_MODIFIER_NAME)
+    if modifier is not None and modifier.type != "VERTEX_WEIGHT_MIX":
+        modifier = None
+    if modifier is None:
+        modifier = obj.modifiers.new(
+            name=REAR_DRAG_MIX_MODIFIER_NAME,
+            type="VERTEX_WEIGHT_MIX",
+        )
+
+    modifier.vertex_group_a = REAR_DRAG_PIN_GROUP_NAME
+    modifier.vertex_group_b = REAR_DRAG_WEIGHT_GROUP_NAME
+    modifier.mix_mode = "ADD"
+    modifier.mix_set = "OR"
+    modifier.normalize = False
+    modifier.show_viewport = True
+    modifier.show_render = True
+
+    mix_index = obj.modifiers.find(modifier.name)
+    cloth_index = obj.modifiers.find(cloth_modifier.name)
+    if mix_index > cloth_index:
+        obj.modifiers.move(mix_index, cloth_index)
+    return modifier
 
 
 def get_or_rebuild_rear_drag_shape_key(obj, source_weights):
-    """Create an idempotent world-down target for the semantic rear hem."""
+    """Create an idempotent outward-and-down target for the semantic hem."""
 
     if obj.data.shape_keys is None:
         obj.shape_key_add(name="Basis", from_mix=False)
@@ -724,14 +777,27 @@ def get_or_rebuild_rear_drag_shape_key(obj, source_weights):
     for vertex_index in range(len(obj.data.vertices)):
         target.data[vertex_index].co = basis.data[vertex_index].co
 
-    world_origin = obj.matrix_world.translation.copy()
-    world_target = world_origin.copy()
-    world_target.z -= REAR_DRAG_DISTANCE_MM / 1000.0
     inverse_world = obj.matrix_world.inverted_safe()
-    local_offset = (inverse_world @ world_target) - (inverse_world @ world_origin)
+    marker = bpy.data.objects.get(EXPANSION_CENTER_OBJECT_NAME)
+    if marker is not None:
+        horizontal_center = marker.matrix_world.translation.copy()
+    else:
+        minimum, maximum = cloth_world_bounds(obj)
+        horizontal_center = minimum.copy()
+        horizontal_center.x = (minimum.x + maximum.x) * 0.5
+        horizontal_center.y = (minimum.y + maximum.y) * 0.5
+    horizontal_center.z = 0.0
 
     for vertex_index, _source_weight in source_weights:
-        target.data[vertex_index].co += local_offset
+        world_point = obj.matrix_world @ basis.data[vertex_index].co
+        outward = world_point.copy()
+        outward.z = 0.0
+        outward -= horizontal_center
+        if outward.length_squared > 1.0e-12:
+            outward.normalize()
+        world_target = world_point + outward * (REAR_DRAG_OUTWARD_MM / 1000.0)
+        world_target.z -= REAR_DRAG_DISTANCE_MM / 1000.0
+        target.data[vertex_index].co = inverse_world @ world_target
 
     target.value = 0.0
     return target
@@ -752,6 +818,12 @@ def disable_rear_drag(obj, modifier):
             target.value = 0.0
 
     modifier.settings.driver_remove("pin_stiffness")
+    mix_modifier = obj.modifiers.get(REAR_DRAG_MIX_MODIFIER_NAME)
+    if mix_modifier is not None and mix_modifier.type == "VERTEX_WEIGHT_MIX":
+        mix_modifier.driver_remove("mask_constant")
+        mix_modifier.mask_constant = 0.0
+        mix_modifier.show_viewport = False
+        mix_modifier.show_render = False
     generated_pin_name = str(
         obj.get("car_cover_rear_drag_pin_group", REAR_DRAG_PIN_GROUP_NAME)
     )
@@ -774,8 +846,17 @@ def configure_rear_drag(obj, modifier):
             f"REAR_DRAG_DISTANCE_MM={REAR_DRAG_DISTANCE_MM} 超出安全范围；"
             f"30 帧预设请使用 1 到 {MAX_SAFE_REAR_DRAG_DISTANCE_MM:g} mm。"
         )
+    if not (0.0 <= REAR_DRAG_OUTWARD_MM <= MAX_SAFE_REAR_DRAG_OUTWARD_MM):
+        raise RuntimeError(
+            f"REAR_DRAG_OUTWARD_MM={REAR_DRAG_OUTWARD_MM} 超出安全范围；"
+            f"请使用 0 到 {MAX_SAFE_REAR_DRAG_OUTWARD_MM:g} mm。"
+        )
     if not (0.0 < REAR_DRAG_VERTEX_WEIGHT <= 1.0):
         raise RuntimeError("REAR_DRAG_VERTEX_WEIGHT 必须在 0 到 1 之间。")
+    if not (0.0 < REAR_DRAG_RELEASE_VERTEX_WEIGHT <= 0.02):
+        raise RuntimeError(
+            "REAR_DRAG_RELEASE_VERTEX_WEIGHT 必须大于 0 且不高于 0.02。"
+        )
     if not (0.0 <= REAR_DRAG_SUSTAIN_FACTOR <= 1.0):
         raise RuntimeError("REAR_DRAG_SUSTAIN_FACTOR 必须在 0 到 1 之间。")
     if REAR_DRAG_PIN_STIFFNESS <= 0.0:
@@ -791,11 +872,12 @@ def configure_rear_drag(obj, modifier):
         if ENABLE_ROOF_PIN_DURING_SIMULATION
         else []
     )
-    pin_group = rebuild_rear_drag_pin_group(
+    pin_group, drag_group = rebuild_rear_drag_pin_groups(
         obj,
         source_weights,
         roof_weights,
     )
+    mix_modifier = get_or_create_rear_drag_weight_modifier(obj, modifier)
     target = get_or_rebuild_rear_drag_shape_key(obj, source_weights)
     frames = staged_frames()
     ramp_start = float(frames["drag_ramp_start"])
@@ -803,6 +885,11 @@ def configure_rear_drag(obj, modifier):
     hold_end = float(frames["drag_hold_end"])
     release_end = float(frames["drag_release_end"])
     sustain_end = float(frames["drag_sustain_end"])
+    drag_activity_expression = (
+        "max(0.0,min(1.0,"
+        f"(frame-{ramp_start:g})/{ramp_end - ramp_start:g},"
+        f"({release_end:g}-frame)/{release_end - hold_end:g}))"
+    )
 
     # Drivers are evaluated by Blender as animation input. Unlike writing
     # Cloth settings from frame_change_pre, they do not invalidate the point
@@ -818,15 +905,18 @@ def configure_rear_drag(obj, modifier):
         f"{sustain_end - release_end:g}))"
     )
 
+    mix_modifier.driver_remove("mask_constant")
+    mix_driver = mix_modifier.driver_add("mask_constant").driver
+    mix_driver.type = "SCRIPTED"
+    mix_driver.expression = drag_activity_expression
+
     modifier.settings.driver_remove("pin_stiffness")
     stiffness_driver = modifier.settings.driver_add("pin_stiffness").driver
     stiffness_driver.type = "SCRIPTED"
     stiffness_driver.expression = (
         f"{PIN_STIFFNESS:g}+"
         f"{REAR_DRAG_PIN_STIFFNESS - PIN_STIFFNESS:g}*"
-        "max(0.0,min(1.0,"
-        f"(frame-{ramp_start:g})/{ramp_end - ramp_start:g},"
-        f"({release_end:g}-frame)/{release_end - hold_end:g}))"
+        f"({drag_activity_expression})"
     )
     modifier.settings.vertex_group_mass = pin_group.name
 
@@ -842,16 +932,19 @@ def configure_rear_drag(obj, modifier):
             del obj[property_name]
     obj["car_cover_rear_drag_shape_key"] = target.name
     obj["car_cover_rear_drag_pin_group"] = pin_group.name
+    obj["car_cover_rear_drag_weight_group"] = drag_group.name
+    obj["car_cover_rear_drag_mix_modifier"] = mix_modifier.name
     obj["car_cover_rear_drag_modifier"] = modifier.name
     obj["car_cover_rear_drag_driver"] = True
 
     obj["cloth_rear_drag_group"] = REAR_DRAG_GROUP_NAME
     obj["cloth_rear_drag_distance_mm"] = REAR_DRAG_DISTANCE_MM
+    obj["cloth_rear_drag_outward_mm"] = REAR_DRAG_OUTWARD_MM
     obj["cloth_rear_drag_pin_stiffness"] = REAR_DRAG_PIN_STIFFNESS
     obj["cloth_rear_drag_vertex_count"] = len(source_weights)
     obj["cloth_roof_guide_vertex_count"] = len(roof_weights)
 
-    # Replace any old in-memory V9 handler with the driver-safe implementation.
+    # Replace any old in-memory handler with the driver-safe implementation.
     ensure_force_stage_handler()
     car_cover_force_stage_handler(bpy.context.scene)
     bpy.context.view_layer.update()
@@ -860,7 +953,8 @@ def configure_rear_drag(obj, modifier):
     )
     return target, (
         f"ready ({len(source_weights)} {REAR_DRAG_GROUP_NAME} vertices, "
-        f"{len(roof_weights)} roof anchors, {REAR_DRAG_DISTANCE_MM:g} mm peak, "
+        f"{len(roof_weights)} roof anchors, {REAR_DRAG_OUTWARD_MM:g} mm outward, "
+        f"{REAR_DRAG_DISTANCE_MM:g} mm down peak, "
         f"{REAR_DRAG_DISTANCE_MM * REAR_DRAG_SUSTAIN_FACTOR:g} mm sustain"
         f"{old_field_note})"
     )
@@ -908,7 +1002,7 @@ def apply_preset(obj):
     sewing_status = configure_sewing_force_driver(obj, modifier)
     obj["cloth_sewing_status"] = sewing_status
 
-    # Weak roof pin for initialization. Release it before final Fit analysis.
+    # Small roof anchor. V11 retains it while fully releasing the HEM target.
     pin_group = obj.vertex_groups.get(PIN_GROUP_NAME)
     pin_indices = []
     if pin_group is not None:
@@ -1099,7 +1193,7 @@ def main():
 
     print("")
     print(
-        "V10 保留弱展开与 Pin 引导；无约束 Fit 分析前请关闭 sustain 设置。"
+        "V11 已释放 HEM 位置目标；第 30 帧仅保留弱屋顶 Pin 与展开场。"
     )
     print(
         "显示细分仅用于观察；进行 Fit 数值分析时请关闭 CC Display Smooth。"
