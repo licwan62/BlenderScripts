@@ -46,6 +46,11 @@ MIN_SEGMENT_LENGTH = (
     MIN_SEGMENT_LENGTH_MM / 1000.0
 )
 
+# A boundary corner may legitimately participate in two seams. Three or more
+# sewing connectors on one vertex create a many-to-one convergence point and
+# are rejected before any new loose edges are written.
+MAX_SEWING_CONNECTORS_PER_VERTEX = 2
+
 
 # ============================================================
 # 当前对象
@@ -1042,6 +1047,40 @@ for (
             spring_pairs.append(
                 (a, b)
             )
+
+
+# Deduplicate connectors that may be repeated by overlapping semantic groups.
+unique_pairs = []
+seen_pairs = set()
+for index_a, index_b in spring_pairs:
+    key = tuple(sorted((index_a, index_b)))
+    if key in seen_pairs:
+        continue
+    seen_pairs.add(key)
+    unique_pairs.append((index_a, index_b))
+spring_pairs = unique_pairs
+
+connector_degree = {}
+for index_a, index_b in spring_pairs:
+    connector_degree[index_a] = connector_degree.get(index_a, 0) + 1
+    connector_degree[index_b] = connector_degree.get(index_b, 0) + 1
+hub_vertices = sorted(
+    (vertex_index, degree)
+    for vertex_index, degree in connector_degree.items()
+    if degree > MAX_SEWING_CONNECTORS_PER_VERTEX
+)
+obj["sewing_spring_hub_vertex_count"] = len(hub_vertices)
+if hub_vertices:
+    preview = ", ".join(
+        f"v{vertex_index}:degree{degree}"
+        for vertex_index, degree in hub_vertices[:12]
+    )
+    raise RuntimeError(
+        "Sewing pairing would create black-hole hubs: "
+        f"{preview}. Each vertex may receive at most "
+        f"{MAX_SEWING_CONNECTORS_PER_VERTEX} connectors. Check overlapping "
+        "seam groups and A/B endpoint markers."
+    )
 
 
 # ============================================================

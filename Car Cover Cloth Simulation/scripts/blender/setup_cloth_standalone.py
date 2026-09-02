@@ -15,7 +15,7 @@ from mathutils import Vector
 
 
 # ============================================================
-# EMBEDDED PRESET: Blender_Denim_GravityFit_120F_V20
+# EMBEDDED PRESET: Blender_Denim_StagedSewWeld_120F_V21
 # Assumptions:
 # - 1 Blender Unit = 1 metre
 # - Average cloth mesh edge length is approximately 50 mm
@@ -23,7 +23,7 @@ from mathutils import Vector
 #   direction so the cloth cannot converge on fixed world-space guide points
 # ============================================================
 
-PRESET_NAME = "Blender_Denim_GravityFit_120F_V20"
+PRESET_NAME = "Blender_Denim_StagedSewWeld_120F_V21"
 MATERIAL_PRESET_NAME = "Blender Default Denim"
 MESH_EDGE_TARGET_MM = 50.0
 SIMULATION_END_OFFSET = 119
@@ -37,6 +37,9 @@ TENSION_STIFFNESS = 40.0
 COMPRESSION_STIFFNESS = 40.0
 SHEAR_STIFFNESS = 40.0
 BENDING_STIFFNESS = 18.0
+BENDING_STIFFNESS_DURING_SEWING = 6.0
+BENDING_RECOVERY_START = 29
+BENDING_RECOVERY_END = 59
 BENDING_MODEL = "ANGULAR"
 
 TENSION_DAMPING = 25.0
@@ -45,9 +48,9 @@ SHEAR_DAMPING = 25.0
 BENDING_DAMPING = 3.0
 
 ENABLE_SEWING = True
-SEWING_FORCE_START = 2.0
-MAX_SEWING_FORCE = 20.0
-SEWING_FORCE_SUSTAIN = 2.0
+SEWING_FORCE_START = 3.0
+MAX_SEWING_FORCE = 30.0
+SEWING_FORCE_SUSTAIN = 3.0
 SEWING_RAMP_START = 0
 SEWING_RAMP_END = 29
 SEWING_RELEASE_START = 29
@@ -60,6 +63,8 @@ ENABLE_OBJECT_COLLISION = True
 COLLISION_QUALITY = 16
 OBJECT_COLLISION_DISTANCE_MM = 10.0
 OBJECT_COLLISION_FRICTION = 0.5
+COLLISION_COLLECTION_NAME = "CC_COLLISION_PROXY"
+COLLISION_PROXY_TAG = "car_cover_generated_collision_proxy"
 
 ENABLE_SELF_COLLISION = True
 SELF_COLLISION_DISTANCE_MM = 2.5
@@ -77,13 +82,13 @@ DISPLAY_SUBSURF_RENDER_LEVELS = 2
 
 # Front/rear temporary fitting guide. A Cloth Pin always constrains XYZ and
 # therefore drags an already-simulated hem back toward its frame-1 X/Y position.
-# Generated HEM fields are disabled in V20. The semantic groups remain in the
+# Generated HEM fields are disabled in V21. The semantic groups remain in the
 # file for diagnostics, but gravity is the only continuous downward influence.
 ENABLE_REAR_DRAG = False
 FRONT_DRAG_GROUP_NAME = "HEM_FRONT"
 REAR_DRAG_GROUP_NAME = "HEM_REAR"
 HEM_DRAG_GROUP_NAMES = (FRONT_DRAG_GROUP_NAME, REAR_DRAG_GROUP_NAME)
-# V16 generated names are retained only so rerunning V20 can deactivate the old
+# V16 generated names are retained only so rerunning V21 can deactivate the old
 # shape-key/XYZ-Pin implementation without leaving hidden forces in the file.
 REAR_DRAG_PIN_GROUP_NAME = "CC_REAR_DRAG_PIN"
 REAR_DRAG_WEIGHT_GROUP_NAME = "CC_REAR_DRAG_WEIGHT"
@@ -117,7 +122,7 @@ HEM_SLIDE_HORIZONTAL_FACTOR = 0.08
 # generated rear Wind fields rather than allowing both guides to act at once.
 LEGACY_REAR_PULL_OBJECT_PREFIX = "CC_REAR_PULL_"
 
-# V20 keeps every generated directional guide disabled. Cleanup paths make
+# V21 keeps every generated directional guide disabled. Cleanup paths make
 # rerunning the script deactivate fields already stored in the .blend file.
 # script disable old V7/V8
 # TOP Wind objects already stored in the .blend file.
@@ -134,7 +139,7 @@ TOP_DOWN_HOLD_END = 3
 TOP_DOWN_RELEASE_END = 5
 
 # Legacy staged expansion parameters are retained for deterministic cleanup and
-# easy comparison, but V20 keeps this entire guide disabled.
+# easy comparison, but V21 keeps this entire guide disabled.
 ENABLE_STAGED_EXPANSION = False
 REQUIRE_PIN_FOR_EXPANSION = True
 EXPANSION_CENTER_OBJECT_NAME = "COVER_AIR_CENTER"
@@ -180,6 +185,48 @@ SEAM_LENGTH_COMPARE_PAIRS = (
 )
 SEAM_LENGTH_WARN_PERCENT = 10.0
 
+ENABLE_POST_CLOTH_SEAM_WELD = True
+SEAM_WELD_MODIFIER_NAME = "CC Post-Cloth Seam Weld"
+SEAM_WELD_GROUP_NAME = "CC_SEAM_WELD"
+SEAM_WELD_DISTANCE_MM = 6.0
+SEAM_WELD_ENABLE_OFFSET = 49
+ABORT_ON_SEWING_HUBS = True
+MAX_SEWING_CONNECTORS_PER_VERTEX = 2
+
+
+def collision_proxy_reason(obj):
+    """Explain why a selected mesh is a collider rather than cloth."""
+
+    if obj.get(COLLISION_PROXY_TAG, False):
+        return f"has generated-proxy tag '{COLLISION_PROXY_TAG}'"
+
+    if any(modifier.type == "COLLISION" for modifier in obj.modifiers):
+        return "has a Collision modifier"
+
+    if any(
+        collection.name == COLLISION_COLLECTION_NAME
+        for collection in obj.users_collection
+    ):
+        return f"belongs to collider collection '{COLLISION_COLLECTION_NAME}'"
+
+    return None
+
+
+def selected_cloth_meshes():
+    """Return selected cloth candidates while rejecting collision proxies."""
+
+    cloth_objects = []
+    rejected = []
+    for obj in bpy.context.selected_objects:
+        if obj.type != "MESH":
+            continue
+        reason = collision_proxy_reason(obj)
+        if reason is None:
+            cloth_objects.append(obj)
+        else:
+            rejected.append((obj, reason))
+    return cloth_objects, rejected
+
 
 def get_or_create_cloth_modifier(obj):
     """Return the first Cloth modifier, creating one when necessary."""
@@ -216,6 +263,84 @@ def get_or_create_display_subsurf(obj):
     if current_index != last_index:
         obj.modifiers.move(current_index, last_index)
     return modifier
+
+
+def configure_post_cloth_seam_weld(obj, cloth_modifier):
+    """Weld only sewing endpoints after Cloth without changing its solve."""
+
+    modifier = obj.modifiers.get(SEAM_WELD_MODIFIER_NAME)
+    if modifier is not None and modifier.type != "WELD":
+        raise RuntimeError(
+            f"{SEAM_WELD_MODIFIER_NAME} exists but is not a Weld modifier"
+        )
+
+    if not ENABLE_POST_CLOTH_SEAM_WELD:
+        if modifier is not None:
+            modifier.show_viewport = False
+            modifier.show_render = False
+        return "disabled"
+
+    seam_indices = sorted(
+        {
+            vertex_index
+            for edge in obj.data.edges
+            if getattr(edge, "is_loose", False)
+            for vertex_index in edge.vertices
+        }
+    )
+    if not seam_indices:
+        if modifier is not None:
+            modifier.show_viewport = False
+            modifier.show_render = False
+        return "skipped: no loose sewing edges"
+
+    group = obj.vertex_groups.get(SEAM_WELD_GROUP_NAME)
+    if group is None:
+        group = obj.vertex_groups.new(name=SEAM_WELD_GROUP_NAME)
+    all_indices = list(range(len(obj.data.vertices)))
+    if all_indices:
+        group.remove(all_indices)
+    group.add(seam_indices, 1.0, "REPLACE")
+
+    if modifier is None:
+        modifier = obj.modifiers.new(
+            name=SEAM_WELD_MODIFIER_NAME,
+            type="WELD",
+        )
+    modifier.vertex_group = SEAM_WELD_GROUP_NAME
+    modifier.mode = "ALL"
+    modifier.show_viewport = True
+    modifier.show_render = True
+
+    # Keep the evaluated topology unchanged during active Sewing. At frame 50
+    # (for the usual frame_start=1), the threshold turns on after the sewing
+    # force has completed its release ramp. This is downstream of Cloth and
+    # therefore cannot feed a topology change back into the physics cache.
+    enable_frame = bpy.context.scene.frame_start + SEAM_WELD_ENABLE_OFFSET
+    modifier.driver_remove("merge_threshold")
+    driver = modifier.driver_add("merge_threshold").driver
+    driver.type = "SCRIPTED"
+    driver.expression = (
+        f"{SEAM_WELD_DISTANCE_MM / 1000.0:g}*"
+        f"max(0.0,min(1.0,frame-{enable_frame - 1:g}))"
+    )
+
+    # Put Weld at the end for now. Display Subsurf is moved behind it later,
+    # giving a stable Cloth -> seam-only Weld -> display smoothing stack.
+    current_index = obj.modifiers.find(modifier.name)
+    last_index = len(obj.modifiers) - 1
+    if current_index != last_index:
+        obj.modifiers.move(current_index, last_index)
+
+    obj["cloth_post_seam_weld_group"] = SEAM_WELD_GROUP_NAME
+    obj["cloth_post_seam_weld_vertices"] = len(seam_indices)
+    obj["cloth_post_seam_weld_distance_mm"] = SEAM_WELD_DISTANCE_MM
+    obj["cloth_post_seam_weld_enable_frame"] = enable_frame
+    return (
+        f"ready ({len(seam_indices)} seam vertices, "
+        f"{SEAM_WELD_DISTANCE_MM:g} mm from frame {enable_frame}, "
+        "post-Cloth only)"
+    )
 
 
 def vertex_group_world_centroid(obj, group_name):
@@ -305,7 +430,7 @@ def report_sewing_preflight(obj):
     hub_vertices = sorted(
         (vertex_index, degree)
         for vertex_index, degree in connector_degree.items()
-        if degree > 2
+        if degree > MAX_SEWING_CONNECTORS_PER_VERTEX
     )
     obj["cloth_sewing_hub_vertex_count"] = len(hub_vertices)
     if hub_vertices:
@@ -314,9 +439,16 @@ def report_sewing_preflight(obj):
             for vertex_index, degree in hub_vertices[:8]
         )
         print(
-            f"  [CC SEAM BLACK-HOLE WARNING] {len(hub_vertices)} 个顶点连接超过 2 条 "
+            f"  [CC SEAM BLACK-HOLE WARNING] {len(hub_vertices)} 个顶点连接超过 "
+            f"{MAX_SEWING_CONNECTORS_PER_VERTEX} 条 "
             f"loose sewing edges ({preview})；这些连接会持续把布料聚到同一点。"
         )
+        if ABORT_ON_SEWING_HUBS:
+            raise RuntimeError(
+                "检测到 Sewing 黑洞拓扑，已停止添加/更新 Cloth。"
+                f"每个缝线顶点最多允许 {MAX_SEWING_CONNECTORS_PER_VERTEX} 条 "
+                "loose sewing edge；请重新运行 generate_sewing.py 修复配对。"
+            )
 
     for name_a, name_b in SEAM_LENGTH_COMPARE_PAIRS:
         length_a = vertex_group_connected_length(obj, name_a)
@@ -599,6 +731,8 @@ def staged_frames():
         "sewing_ramp_end": start + SEWING_RAMP_END,
         "sewing_release_start": start + SEWING_RELEASE_START,
         "sewing_release_end": start + SEWING_RELEASE_END,
+        "bending_recovery_start": start + BENDING_RECOVERY_START,
+        "bending_recovery_end": start + BENDING_RECOVERY_END,
         "gravity_ramp_start": start + GRAVITY_RAMP_START,
         "gravity_ramp_end": start + GRAVITY_RAMP_END,
         "expand_ramp_start": start + EXPANSION_RAMP_START,
@@ -662,6 +796,40 @@ def configure_sewing_force_driver(obj, modifier):
         f"{SEWING_FORCE_START:g} -> {MAX_SEWING_FORCE:g} "
         f"by frame {ramp_end:g} -> {SEWING_FORCE_SUSTAIN:g} "
         f"by frame {release_end:g}"
+    )
+
+
+def configure_bending_stiffness_driver(obj, modifier):
+    """Keep curved panels pliable while sewing, then restore denim bending."""
+
+    settings = modifier.settings
+    settings.driver_remove("bending_stiffness")
+    if not 0.0 < BENDING_STIFFNESS_DURING_SEWING <= BENDING_STIFFNESS:
+        raise RuntimeError(
+            "BENDING_STIFFNESS_DURING_SEWING must be positive and no "
+            "greater than BENDING_STIFFNESS"
+        )
+
+    frames = staged_frames()
+    recovery_start = float(frames["bending_recovery_start"])
+    recovery_end = float(frames["bending_recovery_end"])
+    if recovery_end <= recovery_start:
+        raise RuntimeError("Bending recovery requires a positive frame range")
+
+    driver = settings.driver_add("bending_stiffness").driver
+    driver.type = "SCRIPTED"
+    driver.expression = (
+        f"{BENDING_STIFFNESS_DURING_SEWING:g}+"
+        f"{BENDING_STIFFNESS - BENDING_STIFFNESS_DURING_SEWING:g}*"
+        f"max(0.0,min(1.0,(frame-{recovery_start:g})/"
+        f"{recovery_end - recovery_start:g}))"
+    )
+    obj["cloth_bending_during_sewing"] = BENDING_STIFFNESS_DURING_SEWING
+    obj["cloth_bending_final"] = BENDING_STIFFNESS
+    return (
+        f"{BENDING_STIFFNESS_DURING_SEWING:g} through frame "
+        f"{recovery_start:g} -> {BENDING_STIFFNESS:g} by "
+        f"frame {recovery_end:g}"
     )
 
 
@@ -1340,6 +1508,18 @@ def configure_rear_drag(obj, modifier):
 def apply_preset(obj):
     """Apply the embedded preset to one mesh object."""
 
+    proxy_reason = collision_proxy_reason(obj)
+    if proxy_reason is not None:
+        raise RuntimeError(
+            f"Refusing to apply Cloth to collision proxy '{obj.name}': "
+            f"{proxy_reason}"
+        )
+
+    # Validate connector topology before creating or changing physics. Raising
+    # here leaves a bad mesh untouched and prevents a stronger sewing force
+    # from amplifying a many-to-one "black hole" connection.
+    report_sewing_preflight(obj)
+
     modifier = get_or_create_cloth_modifier(obj)
     settings = modifier.settings
     collision = modifier.collision_settings
@@ -1352,8 +1532,6 @@ def apply_preset(obj):
             bpy.context.scene.frame_end,
             bpy.context.scene.frame_start + SIMULATION_END_OFFSET,
         )
-
-    report_sewing_preflight(obj)
 
     # General simulation
     settings.quality = QUALITY_STEPS
@@ -1387,9 +1565,13 @@ def apply_preset(obj):
     settings.sewing_force_max = MAX_SEWING_FORCE
     sewing_status = configure_sewing_force_driver(obj, modifier)
     obj["cloth_sewing_status"] = sewing_status
+    obj["cloth_bending_status"] = configure_bending_stiffness_driver(
+        obj,
+        modifier,
+    )
     obj["cloth_gravity_status"] = configure_gravity_driver(modifier)
 
-    # V20 uses neither a roof anchor nor HEM pins; gravity and collisions alone
+    # V21 uses neither a roof anchor nor HEM pins; gravity and collisions alone
     # determine the fitted position after the temporary sewing convergence.
     pin_group = obj.vertex_groups.get(PIN_GROUP_NAME)
     pin_indices = []
@@ -1423,13 +1605,17 @@ def apply_preset(obj):
     collision.collision_quality = COLLISION_QUALITY
     collision.distance_min = OBJECT_COLLISION_DISTANCE_MM / 1000.0
     collision.friction = OBJECT_COLLISION_FRICTION
+    collision.collection = bpy.data.collections.get(COLLISION_COLLECTION_NAME)
+    obj["cloth_collision_collection"] = (
+        collision.collection.name if collision.collection is not None else "ALL"
+    )
 
     # Cloth-to-cloth collision
     collision.use_self_collision = ENABLE_SELF_COLLISION
     collision.self_distance_min = SELF_COLLISION_DISTANCE_MM / 1000.0
     collision.self_friction = SELF_COLLISION_FRICTION
 
-    # V20 is deliberately isolated from every scene Force/Wind effector, not
+    # V21 is deliberately isolated from every scene Force/Wind effector, not
     # only the generated objects. This prevents untagged or stale fields from
     # continuing to influence the cloth after cleanup.
     effector_weights = getattr(settings, "effector_weights", None)
@@ -1444,6 +1630,9 @@ def apply_preset(obj):
     if SHADE_SMOOTH:
         for polygon in obj.data.polygons:
             polygon.use_smooth = True
+
+    weld_status = configure_post_cloth_seam_weld(obj, modifier)
+    obj["cloth_post_seam_weld_status"] = weld_status
 
     if ENABLE_DISPLAY_SUBSURF:
         get_or_create_display_subsurf(obj)
@@ -1493,9 +1682,22 @@ def main():
     if bpy.context.mode != "OBJECT":
         raise RuntimeError("请先切换到 Object Mode，再运行脚本。")
 
-    objects = [obj for obj in bpy.context.selected_objects if obj.type == "MESH"]
+    objects, rejected = selected_cloth_meshes()
+    for obj, reason in rejected:
+        print(f"[CC CLOTH] skipped collider {obj.name}: {reason}")
+
     if not objects:
-        raise RuntimeError("请在 Object Mode 选择至少一个 Cloth Mesh 对象。")
+        rejected_names = ", ".join(obj.name for obj, _reason in rejected)
+        detail = (
+            f" 当前选中的 Mesh（{rejected_names}）是碰撞体。"
+            if rejected_names
+            else ""
+        )
+        raise RuntimeError(
+            "请只选择实际车衣 Mesh，再运行布料脚本。"
+            f"{detail} 不要选择 CC_COLLISION_PROXY 集合中的对象；"
+            "如果碰撞代理上已误加 Cloth，请先删除该 Cloth 修改器。"
+        )
 
     required_end = bpy.context.scene.frame_start + SIMULATION_END_OFFSET
     if bpy.context.scene.frame_end < required_end:
@@ -1527,6 +1729,8 @@ def main():
             f"quality={QUALITY_STEPS}, mass={MASS_PER_VERTEX}, "
             f"bend={BENDING_STIFFNESS}, "
             f"sewing={SEWING_FORCE_START}->{MAX_SEWING_FORCE}, "
+            f"bend={obj['cloth_bending_status']}, "
+            f"post_weld={obj['cloth_post_seam_weld_status']}, "
             f"self_collision={ENABLE_SELF_COLLISION}, pin={has_pin}, "
             f"top_down={top_down_status}, expansion={expansion_status}, "
             f"hem_down={rear_drag_status}"
@@ -1616,8 +1820,12 @@ def main():
 
     print("")
     print(
-        "V20 不创建任何展开或 HEM 力场；从第 1 帧启用 35% 重力并在第 30 帧达到 "
-        "100%。Sewing Force 在第 30 帧达到 20，随后于第 50 帧降到维持值 2。"
+        "V21 不创建任何展开或 HEM 力场；Sewing Force 在第 30 帧达到 30，"
+        "随后于第 50 帧降到维持值 3；弯曲刚度从缝合阶段的 6 逐步恢复到 18。"
+    )
+    print(
+        "CC Post-Cloth Seam Weld 仅合并 loose sewing edge 的端点；它位于 Cloth "
+        "之后，不会参与或改变物理解算。"
     )
     print(
         "显示细分仅用于观察；进行 Fit 数值分析时请关闭 CC Display Smooth。"

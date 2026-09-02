@@ -84,15 +84,30 @@ class ProjectConfigTests(unittest.TestCase):
                 except (ValueError, TypeError):
                     pass
 
-        self.assertEqual(constants["PRESET_NAME"], "Blender_Denim_GravityFit_120F_V20")
+        self.assertEqual(
+            constants["PRESET_NAME"],
+            "Blender_Denim_StagedSewWeld_120F_V21",
+        )
         self.assertEqual(constants["MATERIAL_PRESET_NAME"], "Blender Default Denim")
         self.assertEqual(constants["SIMULATION_END_OFFSET"], 119)
         self.assertEqual(constants["QUALITY_STEPS"], 16)
         self.assertEqual(constants["MASS_PER_VERTEX"], 1.0)
         self.assertLessEqual(constants["TIME_SCALE"], 2.0)
         self.assertEqual(constants["BENDING_STIFFNESS"], 18.0)
+        self.assertEqual(constants["BENDING_STIFFNESS_DURING_SEWING"], 6.0)
         self.assertGreater(constants["MAX_SEWING_FORCE"], cloth["sewing"]["max_force"])
         self.assertLessEqual(constants["MAX_SEWING_FORCE"], 30.0)
+        self.assertTrue(constants["ENABLE_POST_CLOTH_SEAM_WELD"])
+        self.assertLess(
+            constants["SEAM_WELD_DISTANCE_MM"],
+            constants["MESH_EDGE_TARGET_MM"],
+        )
+        self.assertEqual(
+            constants["SEAM_WELD_ENABLE_OFFSET"],
+            constants["SEWING_RELEASE_END"],
+        )
+        self.assertTrue(constants["ABORT_ON_SEWING_HUBS"])
+        self.assertEqual(constants["MAX_SEWING_CONNECTORS_PER_VERTEX"], 2)
         self.assertGreater(constants["SEWING_FORCE_START"], 0.0)
         self.assertLess(constants["SEWING_FORCE_START"], constants["MAX_SEWING_FORCE"])
         self.assertGreater(constants["SEWING_FORCE_SUSTAIN"], 0.0)
@@ -189,6 +204,133 @@ class ProjectConfigTests(unittest.TestCase):
             constants["REAR_DRAG_RELEASE_END"],
         )
         self.assertLessEqual(constants["REAR_DRAG_SUSTAIN_END"], 119)
+
+    def test_collision_proxy_config_and_standalone_match(self) -> None:
+        simulation = load_simulation_config()
+        config = simulation["collision_proxy"]
+        path = (
+            PROJECT_ROOT
+            / "scripts"
+            / "blender"
+            / "generate_collision_proxy_standalone.py"
+        )
+        source = path.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+
+        imported_modules = {
+            alias.name
+            for node in tree.body
+            if isinstance(node, ast.Import)
+            for alias in node.names
+        }
+        imported_from = {
+            node.module
+            for node in tree.body
+            if isinstance(node, ast.ImportFrom)
+        }
+        self.assertEqual(imported_modules, {"bmesh", "bpy"})
+        self.assertEqual(imported_from, set())
+        self.assertNotIn("project_config", source)
+        self.assertNotIn("load_simulation_config", source)
+
+        constants = {}
+        for node in tree.body:
+            if not isinstance(node, ast.Assign) or len(node.targets) != 1:
+                continue
+            target = node.targets[0]
+            if isinstance(target, ast.Name):
+                try:
+                    constants[target.id] = ast.literal_eval(node.value)
+                except (ValueError, TypeError):
+                    pass
+
+        self.assertEqual(constants["PRESET_NAME"], config["preset"])
+        self.assertEqual(
+            constants["PROXY_COLLECTION_NAME"],
+            config["collection_name"],
+        )
+        self.assertEqual(constants["VOXEL_SIZE_MM"], config["voxel_size_mm"])
+        self.assertEqual(
+            constants["ENABLE_VOXEL_REMESH"],
+            config["use_voxel_remesh"],
+        )
+        self.assertEqual(
+            constants["REMOVE_DISCONNECTED_COMPONENTS"],
+            config["remove_disconnected_components"],
+        )
+        self.assertEqual(
+            constants["TARGET_FACE_RANGE"],
+            tuple(config["target_faces"]),
+        )
+        self.assertEqual(
+            constants["TARGET_FACE_COUNT"],
+            config["target_face_count"],
+        )
+        self.assertEqual(constants["SMOOTH_METHOD"], config["smooth_method"])
+        self.assertEqual(
+            constants["SMOOTH_VOLUME_PRESERVE"],
+            config["smooth_volume_preserve"],
+        )
+        self.assertEqual(
+            constants["PRESERVE_SOURCE_BOUNDS"],
+            config["preserve_source_bounds"],
+        )
+        self.assertEqual(
+            constants["MAX_BOUNDS_ERROR_MM"],
+            config["max_bounds_error_mm"],
+        )
+        self.assertEqual(
+            constants["ENABLE_THIN_OVERHANG_SUPPORT"],
+            config["thin_overhang_support"]["enabled"],
+        )
+        self.assertEqual(
+            constants["THIN_OVERHANG_MAX_THICKNESS_MM"],
+            config["thin_overhang_support"]["max_thickness_mm"],
+        )
+        self.assertEqual(
+            constants["THIN_OVERHANG_MIN_HORIZONTAL_SPAN_MM"],
+            config["thin_overhang_support"]["min_horizontal_span_mm"],
+        )
+        self.assertEqual(
+            constants["THIN_OVERHANG_MIN_HEIGHT_RATIO"],
+            config["thin_overhang_support"]["min_height_ratio"],
+        )
+        self.assertEqual(
+            constants["THIN_OVERHANG_SUPPORT_DROP_MM"],
+            config["thin_overhang_support"]["support_drop_mm"],
+        )
+        self.assertEqual(
+            constants["THIN_OVERHANG_MAX_LENGTH_RATIO"],
+            config["thin_overhang_support"]["max_length_ratio"],
+        )
+        self.assertEqual(
+            constants["THIN_OVERHANG_MIN_WIDTH_RATIO"],
+            config["thin_overhang_support"]["min_width_ratio"],
+        )
+        self.assertEqual(
+            constants["THIN_OVERHANG_MIN_END_RATIO"],
+            config["thin_overhang_support"]["min_end_ratio"],
+        )
+        self.assertEqual(
+            constants["THIN_OVERHANG_MIN_ASPECT_RATIO"],
+            config["thin_overhang_support"]["min_aspect_ratio"],
+        )
+        self.assertEqual(
+            constants["ENABLE_LOWER_BODY_INSET"],
+            config["lower_body_inset"]["enabled"],
+        )
+        self.assertEqual(
+            constants["LOWER_BODY_INSET_MM"],
+            config["lower_body_inset"]["distance_mm"],
+        )
+        self.assertEqual(
+            constants["COLLISION_THICKNESS_MM"],
+            config["thickness_mm"],
+        )
+        self.assertEqual(
+            constants["COLLISION_FRICTION"],
+            config["friction"],
+        )
 
     def test_fit_thresholds_remain_marked_for_calibration(self) -> None:
         thresholds = load_fit_thresholds()
