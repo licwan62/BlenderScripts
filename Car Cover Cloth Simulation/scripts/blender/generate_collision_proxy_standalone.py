@@ -17,22 +17,25 @@ import bpy
 
 
 # ============================================================
-# EMBEDDED PRESET: CarCover_TopologyDecimatedShell_V4
+# EMBEDDED PRESET: CarCover_FastCollisionShell_V5
 # Assumptions:
 # - Z is world up.
 # - 1 Blender Unit = 1 metre.
 # - Explicitly selected meshes are the intended vehicle sources.
 # ============================================================
 
-PRESET_NAME = "CarCover_TopologyDecimatedShell_V4"
+PRESET_NAME = "CarCover_FastCollisionShell_V5"
 PROXY_COLLECTION_NAME = "CC_COLLISION_PROXY"
 PROXY_NAME_SUFFIX = " Collision"
 
 VOXEL_SIZE_MM = 20.0
 ENABLE_VOXEL_REMESH = False
 REMOVE_DISCONNECTED_COMPONENTS = False
-TARGET_FACE_RANGE = (50000, 120000)
-TARGET_FACE_COUNT = 80000
+TARGET_FACE_RANGE = (8000, 24000)
+TARGET_FACE_COUNT = 18000
+MAX_FINAL_FACE_COUNT = 24000
+ENABLE_PLANAR_DISSOLVE = True
+PLANAR_DISSOLVE_ANGLE_DEG = 3.0
 
 SMOOTH_METHOD = "LAPLACIAN"
 SMOOTH_ITERATIONS = 0
@@ -101,6 +104,9 @@ def configure_from_mapping(config):
     global REMOVE_DISCONNECTED_COMPONENTS
     global TARGET_FACE_RANGE
     global TARGET_FACE_COUNT
+    global MAX_FINAL_FACE_COUNT
+    global ENABLE_PLANAR_DISSOLVE
+    global PLANAR_DISSOLVE_ANGLE_DEG
     global SMOOTH_METHOD
     global SMOOTH_ITERATIONS
     global SMOOTH_FACTOR
@@ -147,6 +153,15 @@ def configure_from_mapping(config):
     TARGET_FACE_RANGE = (int(target_faces[0]), int(target_faces[1]))
     TARGET_FACE_COUNT = int(
         config.get("target_face_count", TARGET_FACE_COUNT)
+    )
+    MAX_FINAL_FACE_COUNT = int(
+        config.get("max_final_face_count", MAX_FINAL_FACE_COUNT)
+    )
+    ENABLE_PLANAR_DISSOLVE = bool(
+        config.get("planar_dissolve", ENABLE_PLANAR_DISSOLVE)
+    )
+    PLANAR_DISSOLVE_ANGLE_DEG = float(
+        config.get("planar_angle_deg", PLANAR_DISSOLVE_ANGLE_DEG)
     )
     SMOOTH_METHOD = str(config.get("smooth_method", SMOOTH_METHOD)).upper()
     SMOOTH_ITERATIONS = int(
@@ -260,6 +275,12 @@ def validate_parameters():
         raise ValueError("TARGET_FACE_RANGE must be an increasing positive range")
     if not minimum_faces <= TARGET_FACE_COUNT <= maximum_faces:
         raise ValueError("TARGET_FACE_COUNT must be inside TARGET_FACE_RANGE")
+    if MAX_FINAL_FACE_COUNT < TARGET_FACE_COUNT:
+        raise ValueError(
+            "MAX_FINAL_FACE_COUNT must be no lower than TARGET_FACE_COUNT"
+        )
+    if not 0.0 <= PLANAR_DISSOLVE_ANGLE_DEG <= 45.0:
+        raise ValueError("PLANAR_DISSOLVE_ANGLE_DEG must be between 0 and 45")
     if SMOOTH_ITERATIONS < 0:
         raise ValueError("SMOOTH_ITERATIONS cannot be negative")
     if SMOOTH_METHOD not in {"LAPLACIAN", "SIMPLE"}:
@@ -779,21 +800,86 @@ def apply_smoothing(proxy):
     apply_modifier(proxy, modifier)
 
 
-def apply_decimation(proxy):
-    face_count = len(proxy.data.polygons)
-    # Keep all voxel detail while the result remains inside the accepted
-    # performance envelope. Decimate only unusually dense results.
-    if face_count <= TARGET_FACE_RANGE[1]:
-        return face_count, face_count
+def mesh_triangle_count(mesh):
+    """Return evaluated triangle count, including triangulated n-gons."""
 
-    modifier = proxy.modifiers.new(DECIMATE_MODIFIER_NAME, type="DECIMATE")
+    mesh.calc_loop_triangles()
+    return len(mesh.loop_triangles)
+
+
+def apply_collapse_decimation(proxy, target_triangles, modifier_name):
+    """Collapse toward a triangle budget and return the resulting count."""
+
+    triangle_count = mesh_triangle_count(proxy.data)
+    if triangle_count <= target_triangles:
+        return triangle_count
+
+    modifier = proxy.modifiers.new(modifier_name, type="DECIMATE")
     modifier.decimate_type = "COLLAPSE"
-    modifier.ratio = TARGET_FACE_COUNT / face_count
-    # Triangulating every surviving voxel quad can almost double the reported
-    # polygon count after decimation, defeating TARGET_FACE_COUNT.
+    modifier.ratio = max(
+        min(target_triangles / triangle_count, 1.0),
+        0.001,
+    )
     modifier.use_collapse_triangulate = False
     apply_modifier(proxy, modifier)
-    return face_count, len(proxy.data.polygons)
+    return mesh_triangle_count(proxy.data)
+
+
+def apply_planar_dissolve(proxy):
+    """Dissolve nearly coplanar edges after collapse without changing bounds."""
+
+    if not ENABLE_PLANAR_DISSOLVE or PLANAR_DISSOLVE_ANGLE_DEG <= 0.0:
+        return mesh_triangle_count(proxy.data)
+
+    modifier = proxy.modifiers.new(
+        f"{DECIMATE_MODIFIER_NAME} Planar",
+        type="DECIMATE",
+    )
+    modifier.decimate_type = "DISSOLVE"
+    modifier.angle_limit = PLANAR_DISSOLVE_ANGLE_DEG * 0.017453292519943295
+    modifier.use_dissolve_boundaries = False
+    apply_modifier(proxy, modifier)
+    return mesh_triangle_count(proxy.data)
+
+
+def apply_decimation(proxy, reserved_triangles=0):
+    """Enforce the collision triangle budget in one or two collapse passes."""
+
+    available_budget = MAX_FINAL_FACE_COUNT - reserved_triangles
+    if available_budget < TARGET_FACE_COUNT:
+        raise RuntimeError(
+            "Reserved collision geometry exceeds the configured triangle "
+            "budget"
+        )
+    source_triangles = mesh_triangle_count(proxy.data)
+    collapsed_triangles = source_triangles
+    if source_triangles > available_budget:
+        collapsed_triangles = apply_collapse_decimation(
+            proxy,
+            TARGET_FACE_COUNT,
+            DECIMATE_MODIFIER_NAME,
+        )
+
+    planar_triangles = apply_planar_dissolve(proxy)
+    final_triangles = planar_triangles
+    if final_triangles > available_budget:
+        final_triangles = apply_collapse_decimation(
+            proxy,
+            TARGET_FACE_COUNT,
+            f"{DECIMATE_MODIFIER_NAME} Budget",
+        )
+
+    if final_triangles > available_budget:
+        raise RuntimeError(
+            f"Collision proxy remains at {final_triangles} triangles after "
+            f"decimation; available budget is {available_budget}."
+        )
+    return (
+        source_triangles,
+        collapsed_triangles,
+        planar_triangles,
+        final_triangles,
+    )
 
 
 def bounds_dimensions(bounds):
@@ -915,6 +1001,8 @@ def finalize_proxy(
     proxy["collision_proxy_voxel_size_mm"] = VOXEL_SIZE_MM
     proxy["collision_proxy_use_voxel_remesh"] = ENABLE_VOXEL_REMESH
     proxy["collision_proxy_target_faces"] = TARGET_FACE_COUNT
+    proxy["collision_proxy_target_triangles"] = TARGET_FACE_COUNT
+    proxy["collision_proxy_max_triangles"] = MAX_FINAL_FACE_COUNT
     proxy["collision_proxy_remove_disconnected"] = (
         REMOVE_DISCONNECTED_COMPONENTS
     )
@@ -989,26 +1077,49 @@ def main():
 
     try:
         work_objects = create_work_objects(sources, collection)
-        source_faces = sum(len(obj.data.polygons) for obj in work_objects)
+        source_triangles = sum(
+            mesh_triangle_count(obj.data) for obj in work_objects
+        )
         source_bounds = object_meshes_bounds(work_objects)
         overhang_supports = detect_thin_overhang_support(
             work_objects,
             source_bounds,
         )
         proxy = join_work_objects(work_objects)
-        joined_faces = len(proxy.data.polygons)
-        remesh_faces = None
+        joined_triangles = mesh_triangle_count(proxy.data)
+        remesh_triangles = None
         if ENABLE_VOXEL_REMESH:
             append_overhang_support(proxy, overhang_supports)
             apply_voxel_remesh(proxy)
-            remesh_faces = len(proxy.data.polygons)
+            remesh_triangles = mesh_triangle_count(proxy.data)
         changed_vertices = inset_lower_body(proxy)
         apply_smoothing(proxy)
-        before_decimate, final_faces = apply_decimation(proxy)
+        reserved_triangles = (
+            12 * len(overhang_supports)
+            if not ENABLE_VOXEL_REMESH
+            else 0
+        )
+        decimation_report = apply_decimation(proxy, reserved_triangles)
+        (
+            pre_decimate_triangles,
+            collapsed_triangles,
+            planar_triangles,
+            final_triangles,
+        ) = decimation_report
         fidelity_report = preserve_reference_bounds(proxy, source_bounds)
         if not ENABLE_VOXEL_REMESH:
             append_overhang_support(proxy, overhang_supports)
-            final_faces = len(proxy.data.polygons)
+            final_triangles = mesh_triangle_count(proxy.data)
+        if final_triangles > MAX_FINAL_FACE_COUNT:
+            raise RuntimeError(
+                f"Final collision proxy has {final_triangles} triangles; "
+                f"budget is {MAX_FINAL_FACE_COUNT}."
+            )
+        proxy["collision_proxy_source_triangles"] = source_triangles
+        proxy["collision_proxy_final_triangles"] = final_triangles
+        proxy["collision_proxy_reduction_ratio"] = (
+            final_triangles / max(source_triangles, 1)
+        )
         recalculate_normals(proxy)
         configure_collision(proxy)
         finalize_proxy(
@@ -1028,11 +1139,23 @@ def main():
         )
         select_only([proxy], proxy)
 
-        remesh_note = str(remesh_faces) if remesh_faces is not None else "OFF"
+        remesh_note = (
+            str(remesh_triangles)
+            if remesh_triangles is not None
+            else "OFF"
+        )
         print(
-            f"Faces: source={source_faces}, joined={joined_faces}, "
+            f"Triangles: source={source_triangles}, "
+            f"joined={joined_triangles}, "
             f"voxel-remesh={remesh_note}, "
-            f"pre-decimate={before_decimate}, final={final_faces}"
+            f"pre-decimate={pre_decimate_triangles}, "
+            f"collapse={collapsed_triangles}, "
+            f"planar={planar_triangles}, final={final_triangles}"
+        )
+        print(
+            "Collision performance budget: "
+            f"target={TARGET_FACE_COUNT}, max={MAX_FINAL_FACE_COUNT}, "
+            f"kept={final_triangles / max(source_triangles, 1):.1%}"
         )
         print(
             "Bounds: "
@@ -1080,12 +1203,6 @@ def main():
             f"friction={COLLISION_FRICTION:g}, "
             f"collection={collection.name}"
         )
-        if final_faces < TARGET_FACE_RANGE[0] and ENABLE_VOXEL_REMESH:
-            print(
-                f"[CC PROXY NOTE] final face count {final_faces} is below "
-                f"the preferred minimum {TARGET_FACE_RANGE[0]}; reduce "
-                "VOXEL_SIZE_MM if more shoulder detail is needed."
-            )
         print(f"Created: {proxy.name}")
         print(
             "Next: this proxy is selected for inspection. Before running "
