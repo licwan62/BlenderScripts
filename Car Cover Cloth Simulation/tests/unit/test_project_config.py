@@ -65,7 +65,10 @@ class ProjectConfigTests(unittest.TestCase):
         self.assertIn("bpy.app.handlers.frame_change_pre", source)
         self.assertIn('field.type = "WIND"', source)
         self.assertIn("animate_field_strength(", source)
-        self.assertNotIn('target.driver_add("value")', source)
+        self.assertIn('target.driver_add("value")', source)
+        self.assertIn("remove_v24_hem_grab_artifacts(", source)
+        self.assertIn("HEM Pin OFF; collision/slide remain active", source)
+        self.assertIn("settings.use_dynamic_mesh = True", source)
         self.assertIn('driver_add("pin_stiffness")', source)
         self.assertIn(
             "effector_weights.force = 1.0 if ENABLE_STAGED_EXPANSION else 0.0",
@@ -86,7 +89,7 @@ class ProjectConfigTests(unittest.TestCase):
 
         self.assertEqual(
             constants["PRESET_NAME"],
-            "Blender_Denim_HemFit_50F_V23",
+            "Blender_Denim_HemTension_50F_V25",
         )
         self.assertEqual(constants["MATERIAL_PRESET_NAME"], "Blender Default Denim")
         self.assertEqual(constants["SIMULATION_END_OFFSET"], 49)
@@ -121,7 +124,15 @@ class ProjectConfigTests(unittest.TestCase):
             constants["SELF_COLLISION_DISTANCE_MM"],
             cloth["self_collision"]["distance_mm"],
         )
-        self.assertTrue(constants["ENABLE_REAR_DRAG"])
+        self.assertLessEqual(constants["OBJECT_COLLISION_FRICTION"], 0.2)
+        self.assertLessEqual(constants["COLLIDER_SURFACE_FRICTION"], 3.0)
+        self.assertNotIn("COLLISION_COLLECTION_NAME =", source)
+        self.assertNotIn("ACTIVE_COLLISION_COLLECTION_NAME =", source)
+        self.assertIn("for obj in scene.objects", source)
+        self.assertIn('else "SCENE"', source)
+        self.assertIn("当前场景没有带 Collision 修改器", source)
+        self.assertTrue(constants["ENABLE_HEM_DRAG"])
+        self.assertFalse(constants["ENABLE_REAR_DRAG"])
         self.assertEqual(constants["FRONT_DRAG_GROUP_NAME"], "HEM_FRONT")
         self.assertEqual(constants["REAR_DRAG_GROUP_NAME"], "HEM_REAR")
         self.assertEqual(constants["REAR_DRAG_PIN_GROUP_NAME"], "CC_REAR_DRAG_PIN")
@@ -141,47 +152,22 @@ class ProjectConfigTests(unittest.TestCase):
         self.assertEqual(constants["REAR_DRAG_SUSTAIN_FACTOR"], 1.0)
         self.assertEqual(constants["REAR_DRAG_SUSTAIN_PIN_FACTOR"], 0.0)
         self.assertTrue(constants["REAR_DRAG_LEVEL_TO_LOWEST"])
-        self.assertGreater(constants["HEM_DOWN_STRENGTH"], 0.0)
-        self.assertEqual(constants["HEM_DOWN_FIELD_COUNT_PER_GROUP"], 3)
-        self.assertGreater(constants["HEM_DOWN_EARLY_STRENGTH"], 0.0)
-        self.assertLess(
-            constants["HEM_DOWN_EARLY_STRENGTH"],
-            constants["HEM_DOWN_STRENGTH"],
-        )
-        self.assertGreater(constants["HEM_DOWN_SUSTAIN_STRENGTH"], 0.0)
-        self.assertLessEqual(
-            constants["HEM_DOWN_SUSTAIN_STRENGTH"],
-            constants["HEM_DOWN_EARLY_STRENGTH"],
-        )
-        self.assertGreater(
-            constants["HEM_DOWN_MAX_DISTANCE_MM"],
-            constants["HEM_DOWN_MIN_DISTANCE_MM"],
-        )
-        self.assertGreater(constants["HEM_SLIDE_HORIZONTAL_FACTOR"], 0.0)
-        self.assertLessEqual(constants["HEM_SLIDE_HORIZONTAL_FACTOR"], 0.25)
         self.assertEqual(
-            constants["REAR_DRAG_START"],
+            constants["HEM_DRAG_START"],
             constants["SEWING_RELEASE_END"],
         )
         self.assertLess(
-            constants["REAR_DRAG_START"],
-            constants["REAR_DRAG_RAMP_START"],
-        )
-        self.assertLess(
-            constants["REAR_DRAG_RAMP_START"],
-            constants["REAR_DRAG_RAMP_END"],
-        )
-        self.assertLessEqual(
-            constants["REAR_DRAG_RAMP_END"],
-            constants["REAR_DRAG_HOLD_END"],
-        )
-        self.assertLess(
-            constants["REAR_DRAG_HOLD_END"],
-            constants["REAR_DRAG_RELEASE_END"],
+            constants["HEM_DRAG_START"],
+            constants["HEM_DRAG_END"],
         )
         self.assertEqual(
-            constants["REAR_DRAG_SUSTAIN_END"],
+            constants["HEM_DRAG_SETTLE_END"],
             constants["SIMULATION_END_OFFSET"],
+        )
+        self.assertGreater(constants["HEM_TENSION_DISTANCE_MM"], 0.0)
+        self.assertLessEqual(
+            constants["HEM_TENSION_DISTANCE_MM"],
+            constants["MAX_SAFE_HEM_TENSION_DISTANCE_MM"],
         )
         self.assertGreater(constants["REAR_DRAG_RELEASE_VERTEX_WEIGHT"], 0.0)
         self.assertLessEqual(constants["REAR_DRAG_RELEASE_VERTEX_WEIGHT"], 0.02)
@@ -214,14 +200,9 @@ class ProjectConfigTests(unittest.TestCase):
             constants["ROOF_PIN_RELEASE_END"],
         )
         self.assertLess(
-            constants["REAR_DRAG_RELEASE_END"],
-            constants["SIMULATION_END_OFFSET"],
+            constants["HEM_DRAG_END"],
+            constants["HEM_DRAG_SETTLE_END"],
         )
-        self.assertGreater(
-            constants["REAR_DRAG_SUSTAIN_END"],
-            constants["REAR_DRAG_RELEASE_END"],
-        )
-        self.assertLessEqual(constants["REAR_DRAG_SUSTAIN_END"], 119)
 
     def test_collision_proxy_config_and_standalone_match(self) -> None:
         simulation = load_simulation_config()

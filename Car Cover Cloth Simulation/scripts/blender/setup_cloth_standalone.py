@@ -4,7 +4,7 @@ Usage in Blender:
 1. Open the Scripting workspace and create a new Text block.
 2. Paste this entire file into the Text Editor.
 3. Select one or more 50 mm cloth mesh objects in Object Mode.
-4. Run Script, clear any old Cloth bake, then simulate frames 1 through 50.
+4. Clear any old Cloth bake, run Script, then simulate frames 1 through 50.
 
 This file deliberately has no project imports and reads no JSON, so saving it
 inside a .blend file is enough to reproduce the preset.
@@ -15,15 +15,15 @@ from mathutils import Vector
 
 
 # ============================================================
-# EMBEDDED PRESET: Blender_Denim_HemFit_50F_V23
+# EMBEDDED PRESET: Blender_Denim_HemTension_50F_V25
 # Assumptions:
 # - 1 Blender Unit = 1 metre
 # - Average cloth mesh edge length is approximately 50 mm
-# - No generated force fields; a dynamic rest-shape drag moves only explicit
-#   HEM_FRONT / HEM_REAR vertices downward after sewing
+# - No generated force fields or HEM Pin; one dynamic rest-shape key adds mild
+#   downward tension only to explicit HEM_FRONT / HEM_REAR vertices
 # ============================================================
 
-PRESET_NAME = "Blender_Denim_HemFit_50F_V23"
+PRESET_NAME = "Blender_Denim_HemTension_50F_V25"
 MATERIAL_PRESET_NAME = "Blender Default Denim"
 MESH_EDGE_TARGET_MM = 50.0
 SIMULATION_END_OFFSET = 49
@@ -62,9 +62,8 @@ GRAVITY_RAMP_END = 4
 ENABLE_OBJECT_COLLISION = True
 COLLISION_QUALITY = 5
 OBJECT_COLLISION_DISTANCE_MM = 10.0
-OBJECT_COLLISION_FRICTION = 0.5
-COLLISION_COLLECTION_NAME = "CC_COLLISION_PROXY"
-ACTIVE_COLLISION_COLLECTION_NAME = "CC_ACTIVE_COLLIDERS"
+OBJECT_COLLISION_FRICTION = 0.2
+COLLIDER_SURFACE_FRICTION = 3.0
 COLLISION_PROXY_TAG = "car_cover_generated_collision_proxy"
 
 ENABLE_SELF_COLLISION = True
@@ -92,21 +91,24 @@ DISPLAY_SUBSURF_IN_VIEWPORT = False
 DISPLAY_SUBSURF_LEVELS = 1
 DISPLAY_SUBSURF_RENDER_LEVELS = 2
 
-# Front/rear temporary fitting guide. A Cloth Pin always constrains XYZ and
-# therefore drags an already-simulated hem back toward its frame-1 X/Y position.
-# HEM drag animates a Z-only rest shape before Cloth. Dynamic Mesh transfers the
-# motion through cloth springs without a Wind/Force field or an XYZ HEM Pin.
+# Front/rear fitting guide. V25 changes only the HEM rest shape in world Z and
+# leaves those vertices unpinned. The resulting mild cloth tension presses the
+# cover against the collider while collision and low friction remain free to
+# make a caught front/rear hem slide over the vehicle instead of passing through.
 ENABLE_HEM_DRAG = True
 ENABLE_REAR_DRAG = False  # Legacy force-field implementation stays disabled.
 FRONT_DRAG_GROUP_NAME = "HEM_FRONT"
 REAR_DRAG_GROUP_NAME = "HEM_REAR"
 HEM_DRAG_GROUP_NAMES = (FRONT_DRAG_GROUP_NAME, REAR_DRAG_GROUP_NAME)
-# V16 generated names are retained only so rerunning V23 can deactivate the old
-# shape-key/XYZ-Pin implementation without leaving hidden forces in the file.
+# V16/V24 generated names are retained so V25 can remove their stale Pin,
+# trajectory-key and force-field data when the script is rerun.
 REAR_DRAG_PIN_GROUP_NAME = "CC_REAR_DRAG_PIN"
 REAR_DRAG_WEIGHT_GROUP_NAME = "CC_REAR_DRAG_WEIGHT"
 REAR_DRAG_MIX_MODIFIER_NAME = "CC Rear Drag Weight"
+ROOF_PIN_RELEASE_MIX_MODIFIER_NAME = "CC Roof Pin Release"
 REAR_DRAG_SHAPE_KEY_NAME = "CC_REAR_DRAG_TARGET"
+HEM_CAPTURE_SHAPE_KEY_NAME = "CC_HEM_GRAB_FRAME18"
+HEM_TRAJECTORY_SHAPE_KEY_PREFIX = "CC_HEM_FREE_F"
 REAR_DRAG_DISTANCE_MM = 250.0
 REAR_DRAG_OUTWARD_MM = 0.0
 REAR_DRAG_LEVEL_TO_LOWEST = True
@@ -117,6 +119,9 @@ REAR_DRAG_SUSTAIN_PIN_FACTOR = 0.0
 REAR_DRAG_RELEASE_VERTEX_WEIGHT = 0.005
 MAX_SAFE_REAR_DRAG_DISTANCE_MM = 500.0
 MAX_SAFE_REAR_DRAG_OUTWARD_MM = 300.0
+
+HEM_TENSION_DISTANCE_MM = 50.0
+MAX_SAFE_HEM_TENSION_DISTANCE_MM = 80.0
 
 HEM_DOWN_OBJECT_PREFIX = "CC_HEM_DOWN_"
 HEM_DOWN_FIELD_COUNT_PER_GROUP = 3
@@ -134,13 +139,13 @@ HEM_SLIDE_HORIZONTAL_FACTOR = 0.08
 HEM_DRAG_START = 17
 HEM_DRAG_END = 40
 HEM_DRAG_SETTLE_END = 49
-HEM_EQUAL_HEIGHT_TOLERANCE_MM = 20.0
+HEM_EQUAL_HEIGHT_TOLERANCE_MM = 20.0  # V24 legacy function only.
 
 # Names from V7/V8 are retained only so rerunning V9 can stop and hide the old
 # generated rear Wind fields rather than allowing both guides to act at once.
 LEGACY_REAR_PULL_OBJECT_PREFIX = "CC_REAR_PULL_"
 
-# V23 keeps the old TOP directional guide disabled. Cleanup paths make rerunning
+# V25 keeps the old TOP directional guide disabled. Cleanup paths make rerunning
 # the script deactivate stale fields already stored in the .blend file.
 # script disable old V7/V8
 # TOP Wind objects already stored in the .blend file.
@@ -157,7 +162,7 @@ TOP_DOWN_HOLD_END = 3
 TOP_DOWN_RELEASE_END = 5
 
 # Legacy staged expansion parameters are retained for deterministic cleanup and
-# easy comparison, but V23 keeps this entire expansion guide disabled.
+# easy comparison, but V25 keeps this entire expansion guide disabled.
 ENABLE_STAGED_EXPANSION = False
 REQUIRE_PIN_FOR_EXPANSION = True
 EXPANSION_CENTER_OBJECT_NAME = "COVER_AIR_CENTER"
@@ -181,9 +186,7 @@ EXPANSION_SUSTAIN_START = 46
 EXPANSION_RELEASE_START = 46
 EXPANSION_RELEASE_END = 49
 
-# With frame_start=1, sewing finishes at frame 18. HEM then ramps smoothly from
-# zero instead of snapping on, peaks during frames 36-41, and settles under a
-# weak downward sustain through the final frame 50.
+# Legacy Wind timing retained only for cleaning up older generated fields.
 REAR_DRAG_START = 17
 REAR_DRAG_RAMP_START = 23
 REAR_DRAG_RAMP_END = 35
@@ -213,9 +216,6 @@ ABORT_ON_SEWING_HUBS = True
 MAX_SEWING_CONNECTORS_PER_VERTEX = 2
 
 
-_RUNTIME_COLLISION_COLLECTION_NAME = None
-
-
 def collision_proxy_reason(obj):
     """Explain why a selected mesh is a collider rather than cloth."""
 
@@ -224,12 +224,6 @@ def collision_proxy_reason(obj):
 
     if any(modifier.type == "COLLISION" for modifier in obj.modifiers):
         return "has a Collision modifier"
-
-    if any(
-        collection.name == COLLISION_COLLECTION_NAME
-        for collection in obj.users_collection
-    ):
-        return f"belongs to collider collection '{COLLISION_COLLECTION_NAME}'"
 
     return None
 
@@ -250,62 +244,20 @@ def selected_cloth_meshes():
     return cloth_objects, rejected
 
 
-def prepare_selected_collision_scope(rejected):
-    """Use explicitly selected colliders as the only vehicle collision set."""
-
-    global _RUNTIME_COLLISION_COLLECTION_NAME
-    _RUNTIME_COLLISION_COLLECTION_NAME = None
-    colliders = [
-        obj
-        for obj, _reason in rejected
-        if obj.type == "MESH"
-        and any(modifier.type == "COLLISION" for modifier in obj.modifiers)
-    ]
-    if not colliders:
-        return []
-
-    collection = bpy.data.collections.get(ACTIVE_COLLISION_COLLECTION_NAME)
-    if collection is None:
-        collection = bpy.data.collections.new(ACTIVE_COLLISION_COLLECTION_NAME)
-    scene = bpy.context.scene
-    scene_collections = {scene.collection}
-    scene_collections.update(scene.collection.children_recursive)
-    if collection not in scene_collections:
-        scene.collection.children.link(collection)
-
-    # This collection is script-owned as a non-destructive set of links. The
-    # actual objects remain linked to their original collections as well.
-    for old_object in list(collection.objects):
-        collection.objects.unlink(old_object)
-    for collider in colliders:
-        collection.objects.link(collider)
-
-    _RUNTIME_COLLISION_COLLECTION_NAME = collection.name
-    return colliders
-
-
 def resolve_collision_scope():
-    """Return a useful collision collection and the colliders it contains."""
+    """Use Collision physics as the marker, scoped to the active scene."""
 
-    collection_name = (
-        _RUNTIME_COLLISION_COLLECTION_NAME or COLLISION_COLLECTION_NAME
-    )
-    collection = bpy.data.collections.get(collection_name)
-    if collection is None:
-        return None, [], "all scene Collision objects"
-
+    scene = bpy.context.scene
     colliders = [
         obj
-        for obj in collection.all_objects
+        for obj in scene.objects
         if obj.type == "MESH"
         and any(modifier.type == "COLLISION" for modifier in obj.modifiers)
     ]
-    if not colliders:
-        return None, [], (
-            f"'{collection.name}' contains no Collision objects; using all scene "
-            "Collision objects"
-        )
-    return collection, colliders, collection.name
+    scope = f"current scene '{scene.name}' Collision objects"
+    # None tells Cloth not to require a specially named collection. Blender's
+    # dependency graph naturally limits the evaluated colliders to this scene.
+    return None, colliders, scope
 
 
 def get_or_create_cloth_modifier(obj):
@@ -724,7 +676,7 @@ def log_force_stage(scene):
         frame,
     ) if ENABLE_STAGED_EXPANSION else 0.0
 
-    if not ENABLE_REAR_DRAG:
+    if not ENABLE_HEM_DRAG:
         phase = (
             "SEW_GRAVITY"
             if frame <= frames["sewing_release_end"]
@@ -739,55 +691,30 @@ def log_force_stage(scene):
         )
         return
 
-    hem_wind = scheduled_strength(
+    hem_drag = scheduled_strength(
         [
-            frames["start"],
-            frames["drag_start"],
-            frames["drag_ramp_start"],
-            frames["drag_ramp_end"],
-            frames["drag_hold_end"],
-            frames["drag_release_end"],
-            frames["drag_sustain_end"],
+            frames["hem_drag_start"],
+            frames["hem_drag_end"],
         ],
         [
             0.0,
-            0.0,
-            HEM_DOWN_EARLY_STRENGTH,
-            HEM_DOWN_STRENGTH,
-            HEM_DOWN_STRENGTH,
-            HEM_DOWN_SUSTAIN_STRENGTH,
-            HEM_DOWN_SUSTAIN_STRENGTH,
+            1.0,
         ],
         frame,
-    )
-    hem_field_count = sum(
-        1
-        for field_object in bpy.data.objects
-        if field_object.name.startswith(HEM_DOWN_OBJECT_PREFIX)
-        and field_object.field is not None
-        and field_object.get("car_cover_force_schedule", False)
     )
 
     if frame <= frames["sewing_release_end"]:
         phase = "SEW_GRAVITY"
-    elif frame <= frames["drag_ramp_start"]:
-        phase = "HEM_EARLY_RAMP"
-    elif frame <= frames["drag_ramp_end"]:
-        phase = "HEM_RAMP"
-    elif frame <= frames["drag_hold_end"]:
-        phase = "HEM_HOLD"
-    elif frame <= frames["drag_release_end"]:
-        phase = "HEM_RELEASE"
+    elif frame <= frames["hem_drag_end"]:
+        phase = "HEM_DYNAMIC_DRAG"
     else:
-        phase = "HEM_SUSTAIN"
+        phase = "HEM_HOLD"
 
     print(
         f"[CC FORCE] F{scene.frame_current:03d} phase={phase} "
         f"sew={sewing:.2f} gravity={gravity:.2f} expand={expansion:.2f} "
-        f"hemWindEach={hem_wind:.1f}/{HEM_DOWN_STRENGTH:g} "
-        f"hemFields={hem_field_count} "
-        f"hemVector=Z-1.00+slide{HEM_SLIDE_HORIZONTAL_FACTOR:.2f} "
-        f"hemXYZPin=OFF"
+        f"hemRestTension={hem_drag:.3f} hemFields=0 hemPin=OFF "
+        f"collisionSlide=ON"
     )
 
 
@@ -1441,10 +1368,8 @@ def rebuild_rear_drag_pin_groups(obj, source_weights, roof_weights):
 
     base_weights = {}
     for vertex_index, source_weight in roof_weights:
-        base_weights[vertex_index] = min(
-            1.0,
-            source_weight * PIN_VERTEX_WEIGHT,
-        )
+        # PIN_ROOF already contains the configured pin weight.
+        base_weights[vertex_index] = min(1.0, source_weight)
     # Keep a tiny HEM membership so Cloth creates its pin constraints at frame
     # start. The animated mix adds the usable weight only during the drag.
     for vertex_index, source_weight in source_weights:
@@ -1493,6 +1418,60 @@ def get_or_create_rear_drag_weight_modifier(obj, cloth_modifier):
     if mix_index > cloth_index:
         obj.modifiers.move(mix_index, cloth_index)
     return modifier
+
+
+def get_or_create_roof_pin_release_modifier(obj, cloth_modifier):
+    """Remove PIN_ROOF from the combined pin group during frames 10-16."""
+
+    modifier = obj.modifiers.get(ROOF_PIN_RELEASE_MIX_MODIFIER_NAME)
+    if modifier is not None and modifier.type != "VERTEX_WEIGHT_MIX":
+        raise RuntimeError(
+            f"{ROOF_PIN_RELEASE_MIX_MODIFIER_NAME} exists but is not a "
+            "Vertex Weight Mix modifier"
+        )
+    if modifier is None:
+        modifier = obj.modifiers.new(
+            name=ROOF_PIN_RELEASE_MIX_MODIFIER_NAME,
+            type="VERTEX_WEIGHT_MIX",
+        )
+
+    modifier.vertex_group_a = REAR_DRAG_PIN_GROUP_NAME
+    modifier.vertex_group_b = PIN_GROUP_NAME
+    modifier.mix_mode = "SUB"
+    modifier.mix_set = "A"
+    modifier.normalize = False
+    modifier.show_viewport = True
+    modifier.show_render = True
+    if hasattr(modifier, "default_weight_b"):
+        modifier.default_weight_b = 0.0
+
+    frames = staged_frames()
+    release_start = float(frames["roof_pin_hold_end"])
+    release_end = float(frames["roof_pin_release_end"])
+    modifier.driver_remove("mask_constant")
+    driver = modifier.driver_add("mask_constant").driver
+    driver.type = "SCRIPTED"
+    driver.expression = (
+        f"max(0.0,min(1.0,(frame-{release_start:g})/"
+        f"{release_end - release_start:g}))"
+    )
+
+    current_index = obj.modifiers.find(modifier.name)
+    cloth_index = obj.modifiers.find(cloth_modifier.name)
+    if current_index > cloth_index:
+        obj.modifiers.move(current_index, cloth_index)
+    return modifier
+
+
+def order_dynamic_pin_modifiers(obj, roof_release, hem_add, cloth_modifier):
+    """Keep roof release and HEM acquisition directly before Cloth."""
+
+    for modifier in (roof_release, hem_add):
+        current_index = obj.modifiers.find(modifier.name)
+        cloth_index = obj.modifiers.find(cloth_modifier.name)
+        target_index = max(0, cloth_index - 1)
+        if current_index != target_index:
+            obj.modifiers.move(current_index, target_index)
 
 
 def get_or_rebuild_rear_drag_shape_key(
@@ -1761,8 +1740,51 @@ def configure_rear_drag(obj, modifier):
     )
 
 
-def configure_hem_dynamic_drag(obj, modifier):
-    """Drag front/rear HEM rest shapes down to one average world height."""
+def _capture_cloth_world_trajectory_v24(
+    obj,
+    modifier,
+    vertex_indices,
+    end_frame,
+):
+    """Evaluate Cloth sequentially and sample indexed vertices through a frame."""
+
+    scene = bpy.context.scene
+    start_frame = scene.frame_start
+    cloth_index = obj.modifiers.find(modifier.name)
+    downstream = []
+    for index, downstream_modifier in enumerate(obj.modifiers):
+        if index > cloth_index:
+            downstream.append(
+                (downstream_modifier, downstream_modifier.show_viewport)
+            )
+            downstream_modifier.show_viewport = False
+
+    try:
+        trajectory = {}
+        for current_frame in range(start_frame, int(end_frame) + 1):
+            scene.frame_set(current_frame)
+            depsgraph = bpy.context.evaluated_depsgraph_get()
+            evaluated = obj.evaluated_get(depsgraph)
+            if len(evaluated.data.vertices) != len(obj.data.vertices):
+                raise RuntimeError(
+                    "Cannot map HEM vertices after Cloth: evaluated topology "
+                    f"has {len(evaluated.data.vertices)} vertices, base mesh has "
+                    f"{len(obj.data.vertices)}."
+                )
+            trajectory[current_frame] = {
+                vertex_index: evaluated.matrix_world
+                @ evaluated.data.vertices[vertex_index].co.copy()
+                for vertex_index in vertex_indices
+            }
+        return trajectory
+    finally:
+        for downstream_modifier, was_visible in downstream:
+            downstream_modifier.show_viewport = was_visible
+        scene.frame_set(start_frame)
+
+
+def _configure_hem_dynamic_drag_v24(obj, modifier):
+    """Grab frame-18 HEM positions and pin-drag them to one world height."""
 
     cleared_fields = clear_legacy_rear_pull_fields(obj)
     cleared_fields += clear_hem_down_fields(obj)
@@ -1773,6 +1795,8 @@ def configure_hem_dynamic_drag(obj, modifier):
         settings.use_dynamic_mesh = False
     if not ENABLE_HEM_DRAG:
         return None, f"disabled; cleared {cleared_fields} old fields"
+    if not hasattr(settings, "use_dynamic_mesh"):
+        return None, "Blender Cloth Dynamic Mesh is unavailable"
 
     source_weights_by_group = {
         group_name: source_group_vertex_weights(obj, group_name)
@@ -1789,20 +1813,24 @@ def configure_hem_dynamic_drag(obj, modifier):
             + " / ".join(missing_groups)
         )
 
-    front_indices = {
-        vertex_index
-        for vertex_index, _weight in source_weights_by_group[FRONT_DRAG_GROUP_NAME]
+    indices_by_group = {
+        group_name: {vertex_index for vertex_index, _weight in weights}
+        for group_name, weights in source_weights_by_group.items()
     }
-    rear_indices = {
-        vertex_index
-        for vertex_index, _weight in source_weights_by_group[REAR_DRAG_GROUP_NAME]
-    }
-    overlap = front_indices.intersection(rear_indices)
+    overlap = indices_by_group[FRONT_DRAG_GROUP_NAME].intersection(
+        indices_by_group[REAR_DRAG_GROUP_NAME]
+    )
     if overlap:
         raise RuntimeError(
             f"HEM_FRONT / HEM_REAR overlap on {len(overlap)} vertices; "
             "the drag groups must be disjoint."
         )
+
+    frames = staged_frames()
+    drag_start = float(frames["hem_drag_start"])
+    drag_end = float(frames["hem_drag_end"])
+    if drag_end <= drag_start:
+        raise RuntimeError("HEM drag requires a positive frame range")
 
     if obj.data.shape_keys is None:
         obj.shape_key_add(name="Basis", from_mix=False)
@@ -1815,18 +1843,35 @@ def configure_hem_dynamic_drag(obj, modifier):
             from_mix=False,
         )
 
-    for vertex_index in range(len(obj.data.vertices)):
-        target.data[vertex_index].co = basis.data[vertex_index].co
+    # No previously generated trajectory may influence the natural pre-roll.
+    generated_trajectory_keys = [
+        shape_key
+        for shape_key in key_blocks
+        if shape_key.name == HEM_CAPTURE_SHAPE_KEY_NAME
+        or shape_key.name.startswith(HEM_TRAJECTORY_SHAPE_KEY_PREFIX)
+    ]
+    for shape_key in generated_trajectory_keys + [target]:
+        shape_key.driver_remove("value")
+        shape_key.value = 0.0
+        shape_key.slider_min = 0.0
+        shape_key.slider_max = 1.0
+
+    all_hem_indices = set().union(*indices_by_group.values())
+    trajectory = _capture_cloth_world_trajectory_v24(
+        obj,
+        modifier,
+        all_hem_indices,
+        drag_start,
+    )
+    captured_points = trajectory[int(drag_start)]
 
     group_average_z = {}
     for group_name, weights in source_weights_by_group.items():
-        weighted_z = 0.0
-        total_weight = 0.0
-        for vertex_index, weight in weights:
-            world_point = obj.matrix_world @ basis.data[vertex_index].co
-            weighted_z += world_point.z * weight
-            total_weight += weight
-        group_average_z[group_name] = weighted_z / total_weight
+        total_weight = sum(weight for _vertex_index, weight in weights)
+        group_average_z[group_name] = sum(
+            captured_points[vertex_index].z * weight
+            for vertex_index, weight in weights
+        ) / total_weight
 
     common_target_z = (
         min(group_average_z.values()) - REAR_DRAG_DISTANCE_MM / 1000.0
@@ -1851,47 +1896,111 @@ def configure_hem_dynamic_drag(obj, modifier):
         )
 
     inverse_world = obj.matrix_world.inverted_safe()
+    trajectory_keys = []
+    for trajectory_frame, frame_points in trajectory.items():
+        shape_key_name = (
+            HEM_CAPTURE_SHAPE_KEY_NAME
+            if trajectory_frame == int(drag_start)
+            else f"{HEM_TRAJECTORY_SHAPE_KEY_PREFIX}{trajectory_frame:03d}"
+        )
+        shape_key = key_blocks.get(shape_key_name)
+        if shape_key is None:
+            shape_key = obj.shape_key_add(
+                name=shape_key_name,
+                from_mix=False,
+            )
+        shape_key.driver_remove("value")
+        shape_key.value = 0.0
+        shape_key.slider_min = 0.0
+        shape_key.slider_max = 1.0
+        for vertex_index in range(len(obj.data.vertices)):
+            shape_key.data[vertex_index].co = basis.data[vertex_index].co
+        for vertex_index, world_point in frame_points.items():
+            shape_key.data[vertex_index].co = inverse_world @ world_point
+
+        driver = shape_key.driver_add("value").driver
+        driver.type = "SCRIPTED"
+        if trajectory_frame == int(drag_start):
+            driver.expression = (
+                f"max(0.0,min(1.0,frame-{drag_start - 1:g}))"
+            )
+        else:
+            driver.expression = (
+                f"max(0.0,1.0-abs(frame-{trajectory_frame:g}))"
+            )
+        trajectory_keys.append(shape_key)
+
+    for vertex_index in range(len(obj.data.vertices)):
+        target.data[vertex_index].co = basis.data[vertex_index].co
+
+    # The trajectory keys reproduce the unforced HEM motion through frame 18.
+    # This additive target then changes only Z while the fixed pin transfers the
+    # grab into the Cloth solve.
     for group_name, weights in source_weights_by_group.items():
         delta_z = common_target_z - group_average_z[group_name]
         for vertex_index, _weight in weights:
-            world_target = obj.matrix_world @ basis.data[vertex_index].co
-            world_target.z += delta_z
-            target.data[vertex_index].co = inverse_world @ world_target
-
-    frames = staged_frames()
-    drag_start = float(frames["hem_drag_start"])
-    drag_end = float(frames["hem_drag_end"])
-    if drag_end <= drag_start:
-        raise RuntimeError("HEM drag requires a positive frame range")
+            world_delta_target = obj.matrix_world @ basis.data[vertex_index].co
+            world_delta_target.z += delta_z
+            target.data[vertex_index].co = inverse_world @ world_delta_target
 
     target.driver_remove("value")
     target.value = 0.0
     target.slider_min = 0.0
     target.slider_max = 1.0
-    driver = target.driver_add("value").driver
-    driver.type = "SCRIPTED"
-    driver.expression = (
+    target_driver = target.driver_add("value").driver
+    target_driver.type = "SCRIPTED"
+    target_driver.expression = (
         f"max(0.0,min(1.0,(frame-{drag_start:g})/"
         f"{drag_end - drag_start:g}))"
     )
 
-    if not hasattr(settings, "use_dynamic_mesh"):
-        target.driver_remove("value")
-        target.value = 0.0
-        return None, "Blender Cloth Dynamic Mesh is unavailable"
+    source_weights = [
+        (vertex_index, weight * REAR_DRAG_VERTEX_WEIGHT)
+        for group_name in HEM_DRAG_GROUP_NAMES
+        for vertex_index, weight in source_weights_by_group[group_name]
+    ]
+    pin_group = replace_weight_group(
+        obj,
+        REAR_DRAG_PIN_GROUP_NAME,
+        source_weights,
+    )
+    for modifier_name in (
+        ROOF_PIN_RELEASE_MIX_MODIFIER_NAME,
+        REAR_DRAG_MIX_MODIFIER_NAME,
+    ):
+        weight_modifier = obj.modifiers.get(modifier_name)
+        if weight_modifier is not None:
+            obj.modifiers.remove(weight_modifier)
+
+    settings.driver_remove("pin_stiffness")
+    settings.vertex_group_mass = pin_group.name
+    settings.pin_stiffness = REAR_DRAG_PIN_STIFFNESS
     settings.use_dynamic_mesh = True
 
     obj["car_cover_hem_drag_schedule"] = True
+    obj["car_cover_rear_drag_pin_group"] = pin_group.name
     obj["cloth_hem_drag_groups"] = ",".join(HEM_DRAG_GROUP_NAMES)
+    obj["cloth_hem_capture_shape_key"] = HEM_CAPTURE_SHAPE_KEY_NAME
+    obj["cloth_hem_trajectory_shape_keys"] = ",".join(
+        shape_key.name for shape_key in trajectory_keys
+    )
     obj["cloth_hem_drag_shape_key"] = target.name
+    obj["cloth_hem_drag_capture_frame"] = drag_start
     obj["cloth_hem_drag_target_z_world"] = common_target_z
     obj["cloth_hem_drag_target_difference_mm"] = 0.0
     obj["cloth_hem_drag_tolerance_mm"] = HEM_EQUAL_HEIGHT_TOLERANCE_MM
     obj["cloth_hem_drag_start_frame"] = drag_start
     obj["cloth_hem_drag_end_frame"] = drag_end
-    for group_name, distance_mm in group_down_mm.items():
-        obj[f"cloth_{group_name}_dynamic_down_mm"] = distance_mm
+    for group_name, average_z in group_average_z.items():
+        obj[f"cloth_{group_name}_captured_average_z_world"] = average_z
+        obj[f"cloth_{group_name}_dynamic_down_mm"] = group_down_mm[group_name]
+    obj["cloth_roof_pin_status"] = (
+        "used only for natural HEM trajectory pre-roll; final solve uses "
+        f"fixed {REAR_DRAG_PIN_GROUP_NAME}"
+    )
 
+    bpy.context.scene.frame_set(bpy.context.scene.frame_start)
+    bpy.context.view_layer.update()
     distances = ", ".join(
         f"{name}={distance_mm:.1f} mm"
         for name, distance_mm in group_down_mm.items()
@@ -1900,9 +2009,174 @@ def configure_hem_dynamic_drag(obj, modifier):
         f", cleared {cleared_fields} old fields" if cleared_fields else ""
     )
     return target, (
-        f"dynamic Z drag {drag_start:g}->{drag_end:g}; {distances}; "
-        f"common target Z={common_target_z:.4f} m; XY unchanged; "
-        f"no force field / no HEM Pin{cleared_note}"
+        f"frame-{drag_start:g} HEM grab -> frame {drag_end:g}; {distances}; "
+        f"common target Z={common_target_z:.4f} m; captured XY retained; "
+        f"fixed HEM Pin follows {len(trajectory_keys)} sampled frames; "
+        f"force fields OFF{cleared_note}"
+    )
+
+
+def remove_v24_hem_grab_artifacts(obj):
+    """Remove expensive trajectory keys and cached-pin helpers from V24."""
+
+    removed_shape_keys = 0
+    shape_keys = getattr(obj.data, "shape_keys", None)
+    if shape_keys is not None:
+        stale_keys = [
+            shape_key
+            for shape_key in shape_keys.key_blocks
+            if shape_key.name == HEM_CAPTURE_SHAPE_KEY_NAME
+            or shape_key.name.startswith(HEM_TRAJECTORY_SHAPE_KEY_PREFIX)
+        ]
+        for shape_key in stale_keys:
+            shape_key.driver_remove("value")
+            obj.shape_key_remove(shape_key)
+            removed_shape_keys += 1
+
+    removed_modifiers = 0
+    for modifier_name in (
+        ROOF_PIN_RELEASE_MIX_MODIFIER_NAME,
+        REAR_DRAG_MIX_MODIFIER_NAME,
+    ):
+        generated_modifier = obj.modifiers.get(modifier_name)
+        if generated_modifier is not None:
+            obj.modifiers.remove(generated_modifier)
+            removed_modifiers += 1
+
+    for group_name in (
+        REAR_DRAG_PIN_GROUP_NAME,
+        REAR_DRAG_WEIGHT_GROUP_NAME,
+    ):
+        group = obj.vertex_groups.get(group_name)
+        if group is not None:
+            obj.vertex_groups.remove(group)
+
+    for property_name in (
+        "cloth_hem_capture_shape_key",
+        "cloth_hem_trajectory_shape_keys",
+        "cloth_hem_drag_capture_frame",
+        "cloth_hem_drag_target_z_world",
+        "cloth_hem_drag_target_difference_mm",
+        "cloth_hem_drag_tolerance_mm",
+        "car_cover_rear_drag_pin_group",
+    ):
+        if property_name in obj:
+            del obj[property_name]
+    return removed_shape_keys, removed_modifiers
+
+
+def configure_hem_dynamic_drag(obj, modifier):
+    """Apply gentle, collision-safe HEM tension with one Z-only shape key."""
+
+    cleared_fields = clear_legacy_rear_pull_fields(obj)
+    cleared_fields += clear_hem_down_fields(obj)
+    disable_rear_drag(obj, modifier)
+    removed_keys, removed_modifiers = remove_v24_hem_grab_artifacts(obj)
+
+    settings = modifier.settings
+    if hasattr(settings, "use_dynamic_mesh"):
+        settings.use_dynamic_mesh = False
+    if not ENABLE_HEM_DRAG:
+        return None, f"disabled; cleared {cleared_fields} old fields"
+    if not hasattr(settings, "use_dynamic_mesh"):
+        return None, "Blender Cloth Dynamic Mesh is unavailable"
+    if not (
+        0.0 < HEM_TENSION_DISTANCE_MM <= MAX_SAFE_HEM_TENSION_DISTANCE_MM
+    ):
+        raise RuntimeError(
+            "HEM_TENSION_DISTANCE_MM must be positive and no greater than "
+            f"{MAX_SAFE_HEM_TENSION_DISTANCE_MM:g} mm."
+        )
+
+    source_weights_by_group = {
+        group_name: source_group_vertex_weights(obj, group_name)
+        for group_name in HEM_DRAG_GROUP_NAMES
+    }
+    missing_groups = [
+        group_name
+        for group_name, weights in source_weights_by_group.items()
+        if not weights
+    ]
+    if missing_groups:
+        return None, (
+            "requires both HEM groups; missing or empty "
+            + " / ".join(missing_groups)
+        )
+
+    if obj.data.shape_keys is None:
+        obj.shape_key_add(name="Basis", from_mix=False)
+    key_blocks = obj.data.shape_keys.key_blocks
+    basis = key_blocks[0]
+    target = key_blocks.get(REAR_DRAG_SHAPE_KEY_NAME)
+    if target is None:
+        target = obj.shape_key_add(
+            name=REAR_DRAG_SHAPE_KEY_NAME,
+            from_mix=False,
+        )
+
+    target.driver_remove("value")
+    target.value = 0.0
+    target.slider_min = 0.0
+    target.slider_max = 1.0
+    for vertex_index in range(len(obj.data.vertices)):
+        target.data[vertex_index].co = basis.data[vertex_index].co
+
+    inverse_world = obj.matrix_world.inverted_safe()
+    hem_indices = set()
+    for weights in source_weights_by_group.values():
+        for vertex_index, _weight in weights:
+            hem_indices.add(vertex_index)
+    for vertex_index in hem_indices:
+        world_target = obj.matrix_world @ basis.data[vertex_index].co
+        world_target.z -= HEM_TENSION_DISTANCE_MM / 1000.0
+        target.data[vertex_index].co = inverse_world @ world_target
+
+    frames = staged_frames()
+    drag_start = float(frames["hem_drag_start"])
+    drag_end = float(frames["hem_drag_end"])
+    if drag_end <= drag_start:
+        raise RuntimeError("HEM tension requires a positive frame range")
+    progress = (
+        f"max(0.0,min(1.0,(frame-{drag_start:g})/"
+        f"{drag_end - drag_start:g}))"
+    )
+    driver = target.driver_add("value").driver
+    driver.type = "SCRIPTED"
+    driver.expression = (
+        f"({progress})*({progress})*(3.0-2.0*({progress}))"
+    )
+
+    settings.use_dynamic_mesh = True
+    obj["car_cover_hem_drag_schedule"] = True
+    obj["cloth_hem_drag_groups"] = ",".join(HEM_DRAG_GROUP_NAMES)
+    obj["cloth_hem_drag_shape_key"] = target.name
+    obj["cloth_hem_tension_distance_mm"] = HEM_TENSION_DISTANCE_MM
+    obj["cloth_hem_drag_start_frame"] = drag_start
+    obj["cloth_hem_drag_end_frame"] = drag_end
+
+    bpy.context.scene.frame_set(bpy.context.scene.frame_start)
+    bpy.context.view_layer.update()
+    cleanup_notes = []
+    if cleared_fields:
+        cleanup_notes.append(f"cleared {cleared_fields} fields")
+    if removed_keys:
+        cleanup_notes.append(f"removed {removed_keys} V24 trajectory keys")
+    if removed_modifiers:
+        cleanup_notes.append(
+            f"removed {removed_modifiers} V24 weight modifiers"
+        )
+    cleanup_note = (
+        f"; {', '.join(cleanup_notes)}" if cleanup_notes else ""
+    )
+    group_counts = ", ".join(
+        f"{group_name}={len(weights)}"
+        for group_name, weights in source_weights_by_group.items()
+    )
+    return target, (
+        f"gentle Z rest-tension {drag_start:g}->{drag_end:g}, "
+        f"down {HEM_TENSION_DISTANCE_MM:g} mm ({group_counts}); "
+        f"HEM Pin OFF; collision/slide remain active; force fields OFF"
+        f"{cleanup_note}"
     )
 
 
@@ -1993,13 +2267,16 @@ def apply_preset(obj):
     collision.friction = OBJECT_COLLISION_FRICTION
     collision_collection, colliders, collision_scope = resolve_collision_scope()
     collision.collection = collision_collection
+    for collider in colliders:
+        collider.collision.cloth_friction = COLLIDER_SURFACE_FRICTION
     obj["cloth_collision_collection"] = (
-        collision.collection.name if collision.collection is not None else "ALL"
+        collision.collection.name if collision.collection is not None else "SCENE"
     )
     obj["cloth_collision_scope"] = collision_scope
     obj["cloth_collision_objects"] = ", ".join(
         collider.name for collider in colliders
     )
+    obj["cloth_collider_surface_friction"] = COLLIDER_SURFACE_FRICTION
 
     # Cloth-to-cloth collision
     collision.self_distance_min = SELF_COLLISION_DISTANCE_MM / 1000.0
@@ -2016,9 +2293,7 @@ def apply_preset(obj):
     if effector_weights is not None:
         effector_weights.force = 1.0 if ENABLE_STAGED_EXPANSION else 0.0
         if hasattr(effector_weights, "wind"):
-            effector_weights.wind = (
-                1.0 if ENABLE_TOP_DOWN_GUIDE or ENABLE_REAR_DRAG else 0.0
-            )
+            effector_weights.wind = 1.0 if ENABLE_TOP_DOWN_GUIDE else 0.0
 
     # This changes only display normals, not simulation geometry or Fit data.
     if SHADE_SMOOTH:
@@ -2054,7 +2329,7 @@ def apply_preset(obj):
         has_pin_reference,
     )
 
-    rear_drag_target, rear_drag_status = configure_rear_drag(obj, modifier)
+    rear_drag_target, rear_drag_status = configure_hem_dynamic_drag(obj, modifier)
 
     # Replace handlers left by V19 even when every generated field is disabled.
     ensure_force_stage_handler()
@@ -2089,11 +2364,10 @@ def main():
         )
         raise RuntimeError(
             "请只选择实际车衣 Mesh，再运行布料脚本。"
-            f"{detail} 不要选择 CC_COLLISION_PROXY 集合中的对象；"
+            f"{detail} 碰撞体由 Collision 修改器识别，不再依赖集合名称；"
             "如果碰撞代理上已误加 Cloth，请先删除该 Cloth 修改器。"
         )
 
-    selected_colliders = prepare_selected_collision_scope(rejected)
     required_end = bpy.context.scene.frame_start + SIMULATION_END_OFFSET
     bpy.context.scene.frame_end = required_end
 
@@ -2103,15 +2377,14 @@ def main():
     print("=" * 64)
     print(f"APPLY EMBEDDED PRESET: {PRESET_NAME}")
     print("=" * 64)
-    if selected_colliders:
+    _collection, _colliders, scope = resolve_collision_scope()
+    names = ", ".join(obj.name for obj in _colliders) or "none"
+    print(f"Collision scope: {scope} ({names})")
+    if ENABLE_OBJECT_COLLISION and not _colliders:
         print(
-            "Explicit collision scope: "
-            + ", ".join(obj.name for obj in selected_colliders)
+            "  [CC COLLISION WARNING] 当前场景没有带 Collision 修改器的 "
+            "Mesh；车体碰撞不会生效。"
         )
-    else:
-        _collection, _colliders, scope = resolve_collision_scope()
-        names = ", ".join(obj.name for obj in _colliders) or "scene-wide"
-        print(f"Collision scope: {scope} ({names})")
 
     for obj in objects:
         (
@@ -2150,10 +2423,11 @@ def main():
                 f"需要非空的 {PIN_GROUP_NAME}。"
             )
 
-        if rear_drag_target is None and ENABLE_REAR_DRAG:
+        if rear_drag_target is None and ENABLE_HEM_DRAG:
             print(
                 f"  [Hem Drag skipped] {rear_drag_status}. "
-                f"需要两个非空语义组 {' / '.join(HEM_DRAG_GROUP_NAMES)}。"
+                f"需要两个互不重叠的非空语义组 "
+                f"{' / '.join(HEM_DRAG_GROUP_NAMES)}。"
             )
 
     print("=" * 64)
@@ -2204,19 +2478,13 @@ def main():
         )
     else:
         print("  Expansion fields: OFF (old CC_EXPAND_* fields cleared)")
-    if ENABLE_REAR_DRAG:
+    if ENABLE_HEM_DRAG:
         print(
-            f"  HEM_FRONT + HEM_REAR mostly-down Wind: "
-            f"{HEM_DOWN_FIELD_COUNT_PER_GROUP} fields/group, "
-            f"OFF through frame {frames['drag_start']}; "
-            f"early {HEM_DOWN_EARLY_STRENGTH:g} at "
-            f"{frames['drag_ramp_start']} -> peak "
-            f"{HEM_DOWN_STRENGTH:g} at {frames['drag_ramp_end']} -> hold "
-            f"{frames['drag_hold_end']} -> sustain "
-            f"{HEM_DOWN_SUSTAIN_STRENGTH:g} at "
-            f"{frames['drag_release_end']} through {frames['drag_sustain_end']}; "
-            f"XYZ Pin OFF; "
-            f"down:slide = 1:{HEM_SLIDE_HORIZONTAL_FACTOR:g}"
+            f"  HEM_FRONT + HEM_REAR gentle rest-tension: OFF through "
+            f"{frames['hem_drag_start']} -> smooth {HEM_TENSION_DISTANCE_MM:g} mm "
+            f"Z shift at {frames['hem_drag_end']} -> hold through "
+            f"{frames['hem_drag_settle_end']}; HEM Pin OFF; force fields OFF; "
+            f"collision slide ON"
         )
     else:
         print(
@@ -2224,12 +2492,12 @@ def main():
             "as the rest of the cloth"
         )
     if (
-        ENABLE_REAR_DRAG
-        and bpy.context.scene.frame_end < frames["drag_sustain_end"]
+        ENABLE_HEM_DRAG
+        and bpy.context.scene.frame_end < frames["hem_drag_settle_end"]
     ):
         print(
             f"  [Warning] Scene End={bpy.context.scene.frame_end}，"
-            f"请至少设为 {frames['drag_sustain_end']}。"
+            f"请至少设为 {frames['hem_drag_settle_end']}。"
         )
 
     if baked_objects:
@@ -2237,12 +2505,15 @@ def main():
         print("[IMPORTANT] 以下对象存在已烘焙的 Cloth Cache：")
         for object_name in baked_objects:
             print(f"  - {object_name}")
-        print("请执行 Physics > Cache > Delete Bake/Free Bake，回到第 1 帧重新模拟。")
+        print(
+            "请先执行 Physics > Cache > Delete Bake/Free Bake，再重新运行 V25，"
+            "然后回到第 1 帧模拟。"
+        )
 
     print("")
     print(
-        "V23 在第 18 帧完成主要缝合，随后以局部向下 Wind 拉伸可用的 HEM "
-        "顶点组，并在第 50 帧完成弱力稳定。"
+        "V25 不再预演或固定 HEM。第 18-41 帧只用一个 Dynamic Mesh Shape Key "
+        "逐渐增加下摆张力，让碰撞阻挡穿透并允许前后下摆沿车身滑动。"
     )
     print(
         "CC Post-Cloth Seam Weld 仅合并 loose sewing edge 的端点；它位于 Cloth "
