@@ -65,7 +65,8 @@ class ProjectConfigTests(unittest.TestCase):
         self.assertIn("bpy.app.handlers.frame_change_pre", source)
         self.assertIn('field.type = "WIND"', source)
         self.assertIn("animate_field_strength(", source)
-        self.assertIn('target.driver_add("value")', source)
+        self.assertIn('base_target.driver_add("value")', source)
+        self.assertIn('level_target.driver_add("value")', source)
         self.assertIn("remove_v24_hem_grab_artifacts(", source)
         self.assertIn("HEM Pin OFF; collision/slide remain active", source)
         self.assertIn("settings.use_dynamic_mesh = True", source)
@@ -89,7 +90,7 @@ class ProjectConfigTests(unittest.TestCase):
 
         self.assertEqual(
             constants["PRESET_NAME"],
-            "Blender_Denim_HemTension_50F_V25",
+            "Blender_Denim_HemLevel_50F_V26",
         )
         self.assertEqual(constants["MATERIAL_PRESET_NAME"], "Blender Default Denim")
         self.assertEqual(constants["SIMULATION_END_OFFSET"], 49)
@@ -168,6 +169,30 @@ class ProjectConfigTests(unittest.TestCase):
         self.assertLessEqual(
             constants["HEM_TENSION_DISTANCE_MM"],
             constants["MAX_SAFE_HEM_TENSION_DISTANCE_MM"],
+        )
+        self.assertEqual(constants["HEM_LEVELING_BIAS_MM"], 30.0)
+        self.assertEqual(constants["HEM_FRONT_TENSION_DISTANCE_MM"], 80.0)
+        self.assertEqual(constants["HEM_REAR_TENSION_DISTANCE_MM"], 20.0)
+        self.assertGreater(
+            constants["HEM_FRONT_TENSION_DISTANCE_MM"],
+            constants["HEM_REAR_TENSION_DISTANCE_MM"],
+        )
+        self.assertLessEqual(
+            constants["HEM_FRONT_TENSION_DISTANCE_MM"],
+            constants["MAX_SAFE_HEM_TENSION_DISTANCE_MM"],
+        )
+        self.assertGreaterEqual(constants["HEM_REAR_TENSION_DISTANCE_MM"], 0.0)
+        self.assertLess(
+            constants["HEM_DRAG_START"],
+            constants["HEM_LEVEL_START"],
+        )
+        self.assertLess(
+            constants["HEM_LEVEL_START"],
+            constants["HEM_LEVEL_END"],
+        )
+        self.assertLessEqual(
+            constants["HEM_LEVEL_END"],
+            constants["HEM_DRAG_SETTLE_END"],
         )
         self.assertGreater(constants["REAR_DRAG_RELEASE_VERTEX_WEIGHT"], 0.0)
         self.assertLessEqual(constants["REAR_DRAG_RELEASE_VERTEX_WEIGHT"], 0.02)

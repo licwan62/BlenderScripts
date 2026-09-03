@@ -15,15 +15,15 @@ from mathutils import Vector
 
 
 # ============================================================
-# EMBEDDED PRESET: Blender_Denim_HemTension_50F_V25
+# EMBEDDED PRESET: Blender_Denim_HemLevel_50F_V26
 # Assumptions:
 # - 1 Blender Unit = 1 metre
 # - Average cloth mesh edge length is approximately 50 mm
-# - No generated force fields or HEM Pin; one dynamic rest-shape key adds mild
-#   downward tension only to explicit HEM_FRONT / HEM_REAR vertices
+# - No generated force fields or HEM Pin; two dynamic rest-shape keys first add
+#   equal tension, then pull HEM_FRONT while releasing HEM_REAR
 # ============================================================
 
-PRESET_NAME = "Blender_Denim_HemTension_50F_V25"
+PRESET_NAME = "Blender_Denim_HemLevel_50F_V26"
 MATERIAL_PRESET_NAME = "Blender Default Denim"
 MESH_EDGE_TARGET_MM = 50.0
 SIMULATION_END_OFFSET = 49
@@ -91,22 +91,23 @@ DISPLAY_SUBSURF_IN_VIEWPORT = False
 DISPLAY_SUBSURF_LEVELS = 1
 DISPLAY_SUBSURF_RENDER_LEVELS = 2
 
-# Front/rear fitting guide. V25 changes only the HEM rest shape in world Z and
-# leaves those vertices unpinned. The resulting mild cloth tension presses the
-# cover against the collider while collision and low friction remain free to
-# make a caught front/rear hem slide over the vehicle instead of passing through.
+# Front/rear fitting guide. V26 changes only the HEM rest shape in world Z and
+# leaves those vertices unpinned. It first applies equal tension, then adds a
+# late differential trim: more pull at the front and less at the rear. Collision
+# and low friction remain free to slide a caught hem over the vehicle.
 ENABLE_HEM_DRAG = True
 ENABLE_REAR_DRAG = False  # Legacy force-field implementation stays disabled.
 FRONT_DRAG_GROUP_NAME = "HEM_FRONT"
 REAR_DRAG_GROUP_NAME = "HEM_REAR"
 HEM_DRAG_GROUP_NAMES = (FRONT_DRAG_GROUP_NAME, REAR_DRAG_GROUP_NAME)
-# V16/V24 generated names are retained so V25 can remove their stale Pin,
+# V16/V24 generated names are retained so V26 can remove their stale Pin,
 # trajectory-key and force-field data when the script is rerun.
 REAR_DRAG_PIN_GROUP_NAME = "CC_REAR_DRAG_PIN"
 REAR_DRAG_WEIGHT_GROUP_NAME = "CC_REAR_DRAG_WEIGHT"
 REAR_DRAG_MIX_MODIFIER_NAME = "CC Rear Drag Weight"
 ROOF_PIN_RELEASE_MIX_MODIFIER_NAME = "CC Roof Pin Release"
 REAR_DRAG_SHAPE_KEY_NAME = "CC_REAR_DRAG_TARGET"
+HEM_LEVEL_SHAPE_KEY_NAME = "CC_HEM_LEVEL_TRIM"
 HEM_CAPTURE_SHAPE_KEY_NAME = "CC_HEM_GRAB_FRAME18"
 HEM_TRAJECTORY_SHAPE_KEY_PREFIX = "CC_HEM_FREE_F"
 REAR_DRAG_DISTANCE_MM = 250.0
@@ -121,6 +122,9 @@ MAX_SAFE_REAR_DRAG_DISTANCE_MM = 500.0
 MAX_SAFE_REAR_DRAG_OUTWARD_MM = 300.0
 
 HEM_TENSION_DISTANCE_MM = 50.0
+HEM_LEVELING_BIAS_MM = 30.0
+HEM_FRONT_TENSION_DISTANCE_MM = 80.0
+HEM_REAR_TENSION_DISTANCE_MM = 20.0
 MAX_SAFE_HEM_TENSION_DISTANCE_MM = 80.0
 
 HEM_DOWN_OBJECT_PREFIX = "CC_HEM_DOWN_"
@@ -138,6 +142,8 @@ HEM_SLIDE_HORIZONTAL_FACTOR = 0.08
 
 HEM_DRAG_START = 17
 HEM_DRAG_END = 40
+HEM_LEVEL_START = 31
+HEM_LEVEL_END = 44
 HEM_DRAG_SETTLE_END = 49
 HEM_EQUAL_HEIGHT_TOLERANCE_MM = 20.0  # V24 legacy function only.
 
@@ -145,7 +151,7 @@ HEM_EQUAL_HEIGHT_TOLERANCE_MM = 20.0  # V24 legacy function only.
 # generated rear Wind fields rather than allowing both guides to act at once.
 LEGACY_REAR_PULL_OBJECT_PREFIX = "CC_REAR_PULL_"
 
-# V25 keeps the old TOP directional guide disabled. Cleanup paths make rerunning
+# V26 keeps the old TOP directional guide disabled. Cleanup paths make rerunning
 # the script deactivate stale fields already stored in the .blend file.
 # script disable old V7/V8
 # TOP Wind objects already stored in the .blend file.
@@ -162,7 +168,7 @@ TOP_DOWN_HOLD_END = 3
 TOP_DOWN_RELEASE_END = 5
 
 # Legacy staged expansion parameters are retained for deterministic cleanup and
-# easy comparison, but V25 keeps this entire expansion guide disabled.
+# easy comparison, but V26 keeps this entire expansion guide disabled.
 ENABLE_STAGED_EXPANSION = False
 REQUIRE_PIN_FOR_EXPANSION = True
 EXPANSION_CENTER_OBJECT_NAME = "COVER_AIR_CENTER"
@@ -702,18 +708,32 @@ def log_force_stage(scene):
         ],
         frame,
     )
+    hem_level = scheduled_strength(
+        [
+            frames["hem_level_start"],
+            frames["hem_level_end"],
+        ],
+        [
+            0.0,
+            1.0,
+        ],
+        frame,
+    )
 
     if frame <= frames["sewing_release_end"]:
         phase = "SEW_GRAVITY"
-    elif frame <= frames["hem_drag_end"]:
-        phase = "HEM_DYNAMIC_DRAG"
+    elif frame <= frames["hem_level_start"]:
+        phase = "HEM_BASE_TENSION"
+    elif frame <= frames["hem_level_end"]:
+        phase = "HEM_LEVEL_TRIM"
     else:
         phase = "HEM_HOLD"
 
     print(
         f"[CC FORCE] F{scene.frame_current:03d} phase={phase} "
         f"sew={sewing:.2f} gravity={gravity:.2f} expand={expansion:.2f} "
-        f"hemRestTension={hem_drag:.3f} hemFields=0 hemPin=OFF "
+        f"hemBase={hem_drag:.3f} hemLevel={hem_level:.3f} "
+        f"hemFields=0 hemPin=OFF "
         f"collisionSlide=ON"
     )
 
@@ -773,6 +793,8 @@ def staged_frames():
         "expand_release_end": start + EXPANSION_RELEASE_END,
         "hem_drag_start": start + HEM_DRAG_START,
         "hem_drag_end": start + HEM_DRAG_END,
+        "hem_level_start": start + HEM_LEVEL_START,
+        "hem_level_end": start + HEM_LEVEL_END,
         "hem_drag_settle_end": start + HEM_DRAG_SETTLE_END,
         "drag_start": start + REAR_DRAG_START,
         "drag_ramp_start": start + REAR_DRAG_RAMP_START,
@@ -1555,13 +1577,23 @@ def disable_rear_drag(obj, modifier):
     obj["car_cover_rear_drag_schedule"] = False
     shape_keys = getattr(obj.data, "shape_keys", None)
     if shape_keys is not None:
-        target_name = str(
-            obj.get("car_cover_rear_drag_shape_key", REAR_DRAG_SHAPE_KEY_NAME)
-        )
-        target = shape_keys.key_blocks.get(target_name)
-        if target is not None:
-            target.driver_remove("value")
-            target.value = 0.0
+        target_names = {
+            REAR_DRAG_SHAPE_KEY_NAME,
+            HEM_LEVEL_SHAPE_KEY_NAME,
+            str(
+                obj.get(
+                    "car_cover_rear_drag_shape_key",
+                    REAR_DRAG_SHAPE_KEY_NAME,
+                )
+            ),
+            str(obj.get("cloth_hem_drag_shape_key", "")),
+            str(obj.get("cloth_hem_level_shape_key", "")),
+        }
+        for target_name in target_names:
+            target = shape_keys.key_blocks.get(target_name)
+            if target is not None:
+                target.driver_remove("value")
+                target.value = 0.0
 
     mix_modifier = obj.modifiers.get(REAR_DRAG_MIX_MODIFIER_NAME)
     if mix_modifier is not None and mix_modifier.type == "VERTEX_WEIGHT_MIX":
@@ -2066,7 +2098,7 @@ def remove_v24_hem_grab_artifacts(obj):
 
 
 def configure_hem_dynamic_drag(obj, modifier):
-    """Apply gentle, collision-safe HEM tension with one Z-only shape key."""
+    """Apply equal HEM tension, then a collision-safe front/rear level trim."""
 
     cleared_fields = clear_legacy_rear_pull_fields(obj)
     cleared_fields += clear_hem_down_fields(obj)
@@ -2080,12 +2112,33 @@ def configure_hem_dynamic_drag(obj, modifier):
         return None, f"disabled; cleared {cleared_fields} old fields"
     if not hasattr(settings, "use_dynamic_mesh"):
         return None, "Blender Cloth Dynamic Mesh is unavailable"
-    if not (
-        0.0 < HEM_TENSION_DISTANCE_MM <= MAX_SAFE_HEM_TENSION_DISTANCE_MM
+    tension_by_group = {
+        FRONT_DRAG_GROUP_NAME: HEM_FRONT_TENSION_DISTANCE_MM,
+        REAR_DRAG_GROUP_NAME: HEM_REAR_TENSION_DISTANCE_MM,
+    }
+    invalid_tension = [
+        f"{group_name}={distance_mm:g}"
+        for group_name, distance_mm in tension_by_group.items()
+        if not 0.0 <= distance_mm <= MAX_SAFE_HEM_TENSION_DISTANCE_MM
+    ]
+    if invalid_tension:
+        raise RuntimeError(
+            "HEM tension must stay between 0 and "
+            f"{MAX_SAFE_HEM_TENSION_DISTANCE_MM:g} mm; invalid "
+            + ", ".join(invalid_tension)
+        )
+    if HEM_FRONT_TENSION_DISTANCE_MM <= HEM_REAR_TENSION_DISTANCE_MM:
+        raise RuntimeError(
+            "HEM leveling requires more front tension than rear tension"
+        )
+    expected_front = HEM_TENSION_DISTANCE_MM + HEM_LEVELING_BIAS_MM
+    expected_rear = HEM_TENSION_DISTANCE_MM - HEM_LEVELING_BIAS_MM
+    if (
+        abs(HEM_FRONT_TENSION_DISTANCE_MM - expected_front) > 1.0e-6
+        or abs(HEM_REAR_TENSION_DISTANCE_MM - expected_rear) > 1.0e-6
     ):
         raise RuntimeError(
-            "HEM_TENSION_DISTANCE_MM must be positive and no greater than "
-            f"{MAX_SAFE_HEM_TENSION_DISTANCE_MM:g} mm."
+            "Front/rear HEM totals must equal base tension +/- leveling bias"
         )
 
     source_weights_by_group = {
@@ -2102,57 +2155,115 @@ def configure_hem_dynamic_drag(obj, modifier):
             "requires both HEM groups; missing or empty "
             + " / ".join(missing_groups)
         )
+    group_indices = {
+        group_name: {vertex_index for vertex_index, _weight in weights}
+        for group_name, weights in source_weights_by_group.items()
+    }
+    overlap = group_indices[FRONT_DRAG_GROUP_NAME].intersection(
+        group_indices[REAR_DRAG_GROUP_NAME]
+    )
+    if overlap:
+        raise RuntimeError(
+            f"HEM_FRONT / HEM_REAR overlap on {len(overlap)} vertices; "
+            "leveling directions would be ambiguous"
+        )
 
     if obj.data.shape_keys is None:
         obj.shape_key_add(name="Basis", from_mix=False)
     key_blocks = obj.data.shape_keys.key_blocks
     basis = key_blocks[0]
-    target = key_blocks.get(REAR_DRAG_SHAPE_KEY_NAME)
-    if target is None:
-        target = obj.shape_key_add(
+    base_target = key_blocks.get(REAR_DRAG_SHAPE_KEY_NAME)
+    if base_target is None:
+        base_target = obj.shape_key_add(
             name=REAR_DRAG_SHAPE_KEY_NAME,
             from_mix=False,
         )
+    level_target = key_blocks.get(HEM_LEVEL_SHAPE_KEY_NAME)
+    if level_target is None:
+        level_target = obj.shape_key_add(
+            name=HEM_LEVEL_SHAPE_KEY_NAME,
+            from_mix=False,
+        )
 
-    target.driver_remove("value")
-    target.value = 0.0
-    target.slider_min = 0.0
-    target.slider_max = 1.0
-    for vertex_index in range(len(obj.data.vertices)):
-        target.data[vertex_index].co = basis.data[vertex_index].co
+    for shape_key in (base_target, level_target):
+        shape_key.driver_remove("value")
+        shape_key.value = 0.0
+        shape_key.slider_min = 0.0
+        shape_key.slider_max = 1.0
+        for vertex_index in range(len(obj.data.vertices)):
+            shape_key.data[vertex_index].co = basis.data[vertex_index].co
 
     inverse_world = obj.matrix_world.inverted_safe()
-    hem_indices = set()
-    for weights in source_weights_by_group.values():
-        for vertex_index, _weight in weights:
-            hem_indices.add(vertex_index)
-    for vertex_index in hem_indices:
-        world_target = obj.matrix_world @ basis.data[vertex_index].co
-        world_target.z -= HEM_TENSION_DISTANCE_MM / 1000.0
-        target.data[vertex_index].co = inverse_world @ world_target
+    for group_name, weights in source_weights_by_group.items():
+        level_direction = (
+            -1.0 if group_name == FRONT_DRAG_GROUP_NAME else 1.0
+        )
+        for vertex_index, weight in weights:
+            basis_world = obj.matrix_world @ basis.data[vertex_index].co
+
+            base_world = basis_world.copy()
+            base_world.z -= (
+                HEM_TENSION_DISTANCE_MM * weight / 1000.0
+            )
+            base_target.data[vertex_index].co = inverse_world @ base_world
+
+            level_world = basis_world.copy()
+            level_world.z += (
+                level_direction * HEM_LEVELING_BIAS_MM * weight / 1000.0
+            )
+            level_target.data[vertex_index].co = inverse_world @ level_world
 
     frames = staged_frames()
     drag_start = float(frames["hem_drag_start"])
     drag_end = float(frames["hem_drag_end"])
+    level_start = float(frames["hem_level_start"])
+    level_end = float(frames["hem_level_end"])
     if drag_end <= drag_start:
         raise RuntimeError("HEM tension requires a positive frame range")
+    if not drag_start < level_start < level_end:
+        raise RuntimeError("HEM leveling requires a positive late frame range")
+    if level_end > frames["hem_drag_settle_end"]:
+        raise RuntimeError("HEM leveling must finish before the settle frame")
     progress = (
         f"max(0.0,min(1.0,(frame-{drag_start:g})/"
         f"{drag_end - drag_start:g}))"
     )
-    driver = target.driver_add("value").driver
+    driver = base_target.driver_add("value").driver
     driver.type = "SCRIPTED"
     driver.expression = (
         f"({progress})*({progress})*(3.0-2.0*({progress}))"
+    )
+    level_progress = (
+        f"max(0.0,min(1.0,(frame-{level_start:g})/"
+        f"{level_end - level_start:g}))"
+    )
+    driver = level_target.driver_add("value").driver
+    driver.type = "SCRIPTED"
+    driver.expression = (
+        f"({level_progress})*({level_progress})*"
+        f"(3.0-2.0*({level_progress}))"
     )
 
     settings.use_dynamic_mesh = True
     obj["car_cover_hem_drag_schedule"] = True
     obj["cloth_hem_drag_groups"] = ",".join(HEM_DRAG_GROUP_NAMES)
-    obj["cloth_hem_drag_shape_key"] = target.name
+    obj["cloth_hem_drag_shape_key"] = base_target.name
+    obj["cloth_hem_level_shape_key"] = level_target.name
     obj["cloth_hem_tension_distance_mm"] = HEM_TENSION_DISTANCE_MM
+    obj["cloth_hem_leveling_bias_mm"] = HEM_LEVELING_BIAS_MM
+    obj["cloth_hem_front_tension_distance_mm"] = (
+        HEM_FRONT_TENSION_DISTANCE_MM
+    )
+    obj["cloth_hem_rear_tension_distance_mm"] = (
+        HEM_REAR_TENSION_DISTANCE_MM
+    )
+    obj["cloth_hem_leveling_differential_mm"] = (
+        HEM_FRONT_TENSION_DISTANCE_MM - HEM_REAR_TENSION_DISTANCE_MM
+    )
     obj["cloth_hem_drag_start_frame"] = drag_start
     obj["cloth_hem_drag_end_frame"] = drag_end
+    obj["cloth_hem_level_start_frame"] = level_start
+    obj["cloth_hem_level_end_frame"] = level_end
 
     bpy.context.scene.frame_set(bpy.context.scene.frame_start)
     bpy.context.view_layer.update()
@@ -2172,9 +2283,12 @@ def configure_hem_dynamic_drag(obj, modifier):
         f"{group_name}={len(weights)}"
         for group_name, weights in source_weights_by_group.items()
     )
-    return target, (
-        f"gentle Z rest-tension {drag_start:g}->{drag_end:g}, "
-        f"down {HEM_TENSION_DISTANCE_MM:g} mm ({group_counts}); "
+    return base_target, (
+        f"base Z tension {drag_start:g}->{drag_end:g}, "
+        f"down {HEM_TENSION_DISTANCE_MM:g} mm; level trim "
+        f"{level_start:g}->{level_end:g}; final front/rear "
+        f"{HEM_FRONT_TENSION_DISTANCE_MM:g}/"
+        f"{HEM_REAR_TENSION_DISTANCE_MM:g} mm ({group_counts}); "
         f"HEM Pin OFF; collision/slide remain active; force fields OFF"
         f"{cleanup_note}"
     )
@@ -2480,9 +2594,12 @@ def main():
         print("  Expansion fields: OFF (old CC_EXPAND_* fields cleared)")
     if ENABLE_HEM_DRAG:
         print(
-            f"  HEM_FRONT + HEM_REAR gentle rest-tension: OFF through "
+            f"  HEM base rest-tension: OFF through "
             f"{frames['hem_drag_start']} -> smooth {HEM_TENSION_DISTANCE_MM:g} mm "
-            f"Z shift at {frames['hem_drag_end']} -> hold through "
+            f"Z shift at {frames['hem_drag_end']}; level trim "
+            f"{frames['hem_level_start']}->{frames['hem_level_end']} -> final "
+            f"front/rear {HEM_FRONT_TENSION_DISTANCE_MM:g}/"
+            f"{HEM_REAR_TENSION_DISTANCE_MM:g} mm -> hold through "
             f"{frames['hem_drag_settle_end']}; HEM Pin OFF; force fields OFF; "
             f"collision slide ON"
         )
@@ -2506,14 +2623,14 @@ def main():
         for object_name in baked_objects:
             print(f"  - {object_name}")
         print(
-            "请先执行 Physics > Cache > Delete Bake/Free Bake，再重新运行 V25，"
+            "请先执行 Physics > Cache > Delete Bake/Free Bake，再重新运行 V26，"
             "然后回到第 1 帧模拟。"
         )
 
     print("")
     print(
-        "V25 不再预演或固定 HEM。第 18-41 帧只用一个 Dynamic Mesh Shape Key "
-        "逐渐增加下摆张力，让碰撞阻挡穿透并允许前后下摆沿车身滑动。"
+        "V26 不预演或固定 HEM。先对前后下摆施加相同 Dynamic Mesh 张力，"
+        "第 32-45 帧再让车头多拉、车尾少拉；碰撞继续阻挡穿透并允许下摆滑动。"
     )
     print(
         "CC Post-Cloth Seam Weld 仅合并 loose sewing edge 的端点；它位于 Cloth "
