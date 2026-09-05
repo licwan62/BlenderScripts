@@ -6,8 +6,8 @@ from pathlib import Path
 BLENDER_PATH = Path(r"C:\Program Files\Blender Foundation\Blender 4.4\blender.exe")
 # Refer to path where all project files to be processed
 TARGET_DIR = Path(r"D:\Scratch\Hamilton Simulator\blenders")
-# Python script's path for batch script to run at
-SCRIPT_PATH = Path(r"C:\Users\hzwlc\source\blenders\export_fbx.py")
+# Script to run for each project; defaults to this repository's FBX exporter.
+SCRIPT_PATH = Path(__file__).resolve().parents[1] / "export" / "export_fbx.py"
 
 for filename in os.listdir(TARGET_DIR):
     if filename.endswith(".blend"):
